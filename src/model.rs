@@ -646,6 +646,8 @@ pub struct Settings {
     pub scale: f64,
     pub show_key_labels: bool,
     pub show_key_bubbles: bool,
+    /// Show virtual keyboard & mouse on desk (false = pure pet mode showing only the companion!).
+    pub show_desk: bool,
     pub privacy_mode: bool,
     pub paused: bool,
     pub show_pet: bool,
@@ -683,6 +685,7 @@ impl Default for Settings {
             scale: 0.65,
             show_key_labels: true,
             show_key_bubbles: true,
+            show_desk: true,
             privacy_mode: false,
             paused: false,
             show_pet: true,

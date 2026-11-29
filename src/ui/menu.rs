@@ -6,6 +6,7 @@ pub const TAG_TOGGLE_SHOW: isize = 1001;
 pub const TAG_OPEN_SETTINGS: isize = 1002;
 pub const TAG_TOGGLE_PAUSE: isize = 1003;
 pub const TAG_TOGGLE_PRIVACY: isize = 1004;
+pub const TAG_TOGGLE_SHOW_DESK: isize = 1010;
 pub const TAG_TOGGLE_CLICK_THROUGH: isize = 1005;
 pub const TAG_RECENTER: isize = 1006;
 pub const TAG_COPY_DIAG: isize = 1007;
@@ -147,6 +148,18 @@ pub unsafe fn build_app_menu(
         },
         TAG_TOGGLE_PAUSE,
         settings.paused,
+    );
+    add_item(
+        mtm,
+        &menu,
+        delegate,
+        if en {
+            "Pure Pet Mode (Hide Keyboard & Mouse)"
+        } else {
+            "纯桌宠模式（隐藏键鼠）"
+        },
+        TAG_TOGGLE_SHOW_DESK,
+        !settings.show_desk,
     );
     add_item(
         mtm,

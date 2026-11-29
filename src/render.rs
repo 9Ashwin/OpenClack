@@ -192,8 +192,24 @@ pub unsafe fn draw_scene(
     transform.scaleBy(scale);
     transform.concat();
 
-    // Soft ground shadow under keyboard & mouse
-    draw_ground_shadows(anim, cat_persp);
+    let pure_pet = !settings.show_desk;
+    if pure_pet {
+        // Pure pet mode: center the companion horizontally and rest cleanly near the bottom!
+        let pure_t = NSAffineTransform::transform();
+        pure_t.translateXBy_yBy(SCENE_W * 0.5 - desk_center_x(cat_persp), 48.0);
+        pure_t.concat();
+        let pet_shadow = NSBezierPath::bezierPathWithOvalInRect(rect(
+            desk_center_x(cat_persp) - 56.0,
+            KB_TOP_Y + 4.0,
+            112.0,
+            16.0,
+        ));
+        rgba(0.0, 0.0, 0.0, 0.14).setFill();
+        pet_shadow.fill();
+    } else {
+        // Soft ground shadow under keyboard & mouse
+        draw_ground_shadows(anim, cat_persp);
+    }
 
     let active_cat = catalog.cat_by_id(&anim.active_breed);
     let palette = if let Some(handover) = &anim.handover {
@@ -229,8 +245,10 @@ pub unsafe fn draw_scene(
     if let Some(handover) = &anim.handover {
         // Draw companions BEHIND keyboard & mouse during handover so they sit naturally on the desk!
         draw_handover_cats(handover, anim.time, catalog, cat_persp);
-        draw_mouse(anim, false, palette, cat_persp);
-        draw_keyboard(anim, settings, palette);
+        if !pure_pet {
+            draw_mouse(anim, false, palette, cat_persp);
+            draw_keyboard(anim, settings, palette);
+        }
     } else {
         let cat = active_cat;
         let custom_img = catalog.custom_image_path(cat);
@@ -247,9 +265,11 @@ pub unsafe fn draw_scene(
         } else {
             draw_loading_companion_placeholder(cat, anim.time, settings.use_english(), cat_persp);
         }
-        // Middle layer: mouse & keyboard (palette-adapted to companion or user preset!)
-        draw_mouse(anim, anim.mouse_blend > 0.2, palette, cat_persp);
-        draw_keyboard(anim, settings, palette);
+        if !pure_pet {
+            // Middle layer: mouse & keyboard (palette-adapted to companion or user preset!)
+            draw_mouse(anim, anim.mouse_blend > 0.2, palette, cat_persp);
+            draw_keyboard(anim, settings, palette);
+        }
         // Top layer: floating keycap / mouse-click bubbles (always upright readable text)
         if settings.show_key_bubbles && !settings.privacy_mode {
             draw_bubbles(anim, cat_persp);

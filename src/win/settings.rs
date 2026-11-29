@@ -103,6 +103,7 @@ pub enum SettingsAction {
     TogglePaused,
     ToggleKeyBubbles,
     ToggleKeyLabels,
+    ToggleShowDesk,
     ToggleKbSound,
     PreviewKb,
     SetKbVolume(u8),
@@ -1637,16 +1638,46 @@ impl SettingsWindow {
             SettingsAction::ToggleKeyBubbles,
         );
         self.draw_divider(rx + 16.0, 310.0, rw - 32.0);
-        self.draw_toggle_row(
-            rx,
-            312.0,
-            rw,
+        // Bottom row: Show Keyboard & Mouse (Pure Pet Mode toggle) + Keycap Legends cleanly side-by-side
+        self.draw_text(
+            if en {
+                "Show Keyboard & Mouse"
+            } else {
+                "显示键鼠桌面"
+            },
+            rx + 18.0,
+            318.0,
+            190.0,
+            26.0,
+            13.0,
+            1,
+            0,
+            c_hex(0x111827, 1.0),
+        );
+        self.draw_toggle(
+            rx + 220.0,
+            320.0,
+            settings.show_desk,
+            SettingsAction::ToggleShowDesk,
+        );
+        self.draw_text(
             if en {
                 "Keycap Legends"
             } else {
                 "键盘键帽字符"
             },
-            None,
+            rx + rw - 210.0,
+            318.0,
+            138.0,
+            26.0,
+            13.0,
+            1,
+            2,
+            c_hex(0x111827, 1.0),
+        );
+        self.draw_toggle(
+            rx + rw - 62.0,
+            320.0,
             settings.show_key_labels,
             SettingsAction::ToggleKeyLabels,
         );

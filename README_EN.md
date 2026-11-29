@@ -40,7 +40,7 @@
 
 ### 2. Distinct Left/Right Mouse Clicks & Companion-Matched Keyboards
 - Cleanly distinguishes **Left, Right, and Middle clicks** (including Mac Trackpad two-finger click & `Control + Click`) with crisp clipped button highlights and floating bubbles.
-- **3 keyboard styles** (Classic 60% Mechanical, Slim Magic Keyboard, Custom RGB Mechanical) and **7 color themes** — defaults to **Auto-Match Companion**, extracting the active companion's real palette and cross-fading smoothly during handovers.
+- **3 keyboard styles** (Classic 60% Mechanical, Slim Magic Keyboard, Custom RGB Mechanical) and **7 color themes** — defaults to **Auto-Match Companion**, extracting the active companion's real palette and cross-fading smoothly during handovers. Also supports 1-click **Pure Pet Mode (Hide Keyboard & Mouse)** for desk-included V1 sprites or minimal desktop companionship.
 
 | Left Click (Left Button Lights Up) | Right Click (Right Button Lights Up) |
 | :---: | :---: |
@@ -85,7 +85,7 @@
 ### Option 1: Download Prebuilt Release (Recommended)
 Grab the latest release from [GitHub Releases](https://github.com/9Ashwin/OpenClack/releases):
 - **macOS (Universal · Apple Silicon & Intel, macOS 13+)**: Download `OpenClack-macOS-Universal.dmg`, drag to `Applications`, and grant **Input Monitoring** on first launch.
-- **Windows (Windows 10/11 x64)**: Download portable `OpenClack-Windows-x64.exe` (or `.zip`), double-click to run — no installer or admin rights required. Right-click the pet or taskbar tray icon for Settings.
+- **Windows (Windows 10/11 x64)**: Download portable `OpenClack-Windows-x64.exe` (or `.zip`), double-click to run — no installer or admin rights required (if Windows SmartScreen prompts on first launch, click **More info → Run anyway**). Right-click the pet or taskbar tray icon for Settings.
 
 ### Option 2: Build from Source
 ```bash

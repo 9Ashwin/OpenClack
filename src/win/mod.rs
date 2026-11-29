@@ -442,6 +442,14 @@ impl AppState {
                     w.sync_dynamic_state(&self.settings, &self.catalog);
                 }
             }
+            tray::CMD_TOGGLE_SHOW_DESK => {
+                self.settings.show_desk = !self.settings.show_desk;
+                self.save_settings();
+                self.needs_present = true;
+                if let Some(w) = &self.settings_window {
+                    w.request_repaint();
+                }
+            }
             tray::CMD_TOGGLE_PRIVACY => {
                 self.settings.privacy_mode = !self.settings.privacy_mode;
                 self.save_settings();
@@ -705,6 +713,11 @@ unsafe fn dispatch_settings_action(hwnd: HWND, action: SettingsAction) {
             }
             SettingsAction::ToggleKeyLabels => {
                 s.settings.show_key_labels = !s.settings.show_key_labels;
+                s.save_settings();
+                s.needs_present = true;
+            }
+            SettingsAction::ToggleShowDesk => {
+                s.settings.show_desk = !s.settings.show_desk;
                 s.save_settings();
                 s.needs_present = true;
             }

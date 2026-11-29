@@ -35,6 +35,7 @@ pub const CMD_TOGGLE_SHOW: u16 = 1001;
 pub const CMD_OPEN_SETTINGS: u16 = 1002;
 pub const CMD_TOGGLE_PAUSE: u16 = 1003;
 pub const CMD_TOGGLE_PRIVACY: u16 = 1004;
+pub const CMD_TOGGLE_SHOW_DESK: u16 = 1010;
 pub const CMD_TOGGLE_CLICK_THROUGH: u16 = 1005;
 pub const CMD_RECENTER: u16 = 1006;
 pub const CMD_COPY_DIAG: u16 = 1007;
@@ -228,6 +229,16 @@ pub unsafe fn show_context_menu(hwnd: HWND, settings: &Settings, catalog: &Catal
             "切换暂停 / 恢复"
         },
         settings.paused,
+    );
+    add_str(
+        menu,
+        CMD_TOGGLE_SHOW_DESK,
+        if en {
+            "Pure Pet Mode (Hide Keyboard & Mouse)"
+        } else {
+            "纯桌宠模式（隐藏键鼠）"
+        },
+        !settings.show_desk,
     );
     add_str(
         menu,

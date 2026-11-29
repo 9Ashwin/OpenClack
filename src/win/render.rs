@@ -548,7 +548,25 @@ impl WinRenderer {
         catalog: &Catalog,
     ) {
         let cat_persp = settings.cat_perspective;
-        self.draw_ground_shadows(anim, cat_persp);
+        let pure_pet = !settings.show_desk;
+        let base_mat = if pure_pet {
+            let shifted = mul_mat(
+                mat_translate(SCENE_W * 0.5 - desk_center_x(cat_persp), 48.0),
+                base_mat,
+            );
+            self.rt.SetTransform(&shifted);
+            self.fill_ellipse(
+                desk_center_x(cat_persp),
+                KB_TOP_Y + 12.0,
+                56.0,
+                8.0,
+                c_rgba(0.0, 0.0, 0.0, 0.14),
+            );
+            shifted
+        } else {
+            self.draw_ground_shadows(anim, cat_persp);
+            base_mat
+        };
 
         let active_cat = catalog.cat_by_id(&anim.active_breed);
         let palette = if let Some(handover) = &anim.handover {
@@ -583,10 +601,12 @@ impl WinRenderer {
 
         if let Some(handover) = &anim.handover {
             self.draw_handover_cats(base_mat, handover, catalog, cat_persp);
-            self.rt.SetTransform(&base_mat);
-            self.draw_mouse(base_mat, anim, false, palette, cat_persp);
-            self.rt.SetTransform(&base_mat);
-            self.draw_keyboard(base_mat, anim, settings, palette);
+            if !pure_pet {
+                self.rt.SetTransform(&base_mat);
+                self.draw_mouse(base_mat, anim, false, palette, cat_persp);
+                self.rt.SetTransform(&base_mat);
+                self.draw_keyboard(base_mat, anim, settings, palette);
+            }
         } else {
             if let Some(img_path) = catalog.custom_image_path(active_cat) {
                 self.draw_custom_companion(
@@ -605,10 +625,12 @@ impl WinRenderer {
                     cat_persp,
                 );
             }
-            self.rt.SetTransform(&base_mat);
-            self.draw_mouse(base_mat, anim, anim.mouse_blend > 0.2, palette, cat_persp);
-            self.rt.SetTransform(&base_mat);
-            self.draw_keyboard(base_mat, anim, settings, palette);
+            if !pure_pet {
+                self.rt.SetTransform(&base_mat);
+                self.draw_mouse(base_mat, anim, anim.mouse_blend > 0.2, palette, cat_persp);
+                self.rt.SetTransform(&base_mat);
+                self.draw_keyboard(base_mat, anim, settings, palette);
+            }
             self.rt.SetTransform(&base_mat);
             if settings.show_key_bubbles && !settings.privacy_mode {
                 self.draw_bubbles(anim, cat_persp);

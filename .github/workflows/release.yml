@@ -93,10 +93,11 @@ jobs:
           | 你的系统 / 芯片 | 下载文件 | 使用方式 |
           | --- | --- | --- |
           | **macOS 13+（Apple Silicon M 系列 & Intel 通用）** | **`OpenClack-macOS-Universal.dmg`** | 双击打开，将 `OpenClack.app` 拖入 `Applications`，首次按引导授权「输入监控」即可（同一包原生支持 M 芯片与 Intel Mac） |
-          | **Windows 10 / 11（64 位，推荐绿色单文件）** | **`OpenClack-Windows-x64.exe`** | 绿色便携版，双击直接运行，无需安装与管理员权限；右键桌宠或右下角托盘图标打开设置 |
+          | **Windows 10 / 11（64 位，推荐绿色单文件）** | **`OpenClack-Windows-x64.exe`** | 绿色便携版，双击直接运行，无需安装与管理员权限（首次运行若弹出 SmartScreen 提示，点「更多信息 → 仍要运行」即可）；右键桌宠或右下角托盘图标打开设置 |
           | **Windows 10 / 11（64 位，ZIP 压缩包）** | **`OpenClack-Windows-x64.zip`** | 内含同一个 `OpenClack-Windows-x64.exe` 与 `LICENSE`，适合浏览器直接下载 `.exe` 被拦截时使用 |
 
           ## 本次更新亮点
+          - **新增「纯桌宠模式（隐藏键鼠）」**：可在「设置 → 键鼠与音效」或桌宠 / 托盘右键菜单一键关闭键鼠桌面，仅展示宠物本体与脚底柔影（完美适配月薪猫等自带办公桌的社区图集，同时保留打字、点击、16 方向看鼠标与音效互动）。
           - **内置全部 8 款写实猫咪（离线开箱即用）**：灰白长毛猫、黑猫小黑、金渐层、中华狸花猫、海双布偶猫、大橘猫、三花猫、银渐层全部直接内置，无需代理或等待下载即可秒切；同时保留 `codex-pets.net` 在线与本地导入。
           - **正式支持 Windows 10/11 原生版**：纯 Rust + Win32 + Direct2D + DirectWrite + WinMM + Raw Input（零 Electron / 零 WebView），配套现代 Fluent 卡片式 4 页设置界面（含实时猫咪预览、胶囊开关、自定义滑块与系统托盘菜单）。
           - **正式支持 macOS Universal 通用版**：单个 `.dmg` 原生同时支持 Apple Silicon（`arm64`）与 Intel Mac（`x86_64`）。

@@ -31,6 +31,7 @@ pub const CTRL_RECENTER: isize = 3115;
 pub const CTRL_PAUSED: isize = 3201;
 pub const CTRL_KEY_BUBBLES: isize = 3202;
 pub const CTRL_KEY_LABELS: isize = 3203;
+pub const CTRL_SHOW_DESK: isize = 3220;
 pub const CTRL_KB_SOUND: isize = 3204;
 pub const CTRL_KB_TONE: isize = 3205;
 pub const CTRL_KB_PREVIEW: isize = 3206;
@@ -260,6 +261,7 @@ pub struct SettingsWindow {
     pub url_field: Retained<NSTextField>,
     pub custom_status_label: Retained<NSTextField>,
     pub paused_switch: Retained<NSSwitch>,
+    pub show_desk_switch: Retained<NSSwitch>,
     pub privacy_switch: Retained<NSSwitch>,
     pub show_pet_switch: Retained<NSSwitch>,
     pub click_through_switch: Retained<NSSwitch>,
@@ -480,6 +482,7 @@ impl SettingsWindow {
             url_field: comp.url_field,
             custom_status_label: comp.status_label,
             paused_switch: inp.paused_switch,
+            show_desk_switch: inp.show_desk_switch,
             privacy_switch: wp.privacy_switch,
             show_pet_switch: wp.show_pet_switch,
             click_through_switch: wp.click_through_switch,
@@ -558,6 +561,8 @@ impl SettingsWindow {
         self.mouse_vol_label
             .setStringValue(&NSString::from_str(&format!("{}%", settings.mouse_volume)));
         self.paused_switch.setState(switch_state(settings.paused));
+        self.show_desk_switch
+            .setState(switch_state(settings.show_desk));
         self.privacy_switch
             .setState(switch_state(settings.privacy_mode));
         self.show_pet_switch
@@ -668,6 +673,7 @@ struct InputPaneWidgets {
     pane: Retained<FlippedView>,
     status_label: Retained<NSTextField>,
     paused_switch: Retained<NSSwitch>,
+    show_desk_switch: Retained<NSSwitch>,
     kb_vol_label: Retained<NSTextField>,
     mouse_vol_label: Retained<NSTextField>,
 }
@@ -1327,11 +1333,40 @@ unsafe fn build_input_pane(
     y += 24.0;
     let card2 = CardView::new(
         mtm,
-        NSRect::new(NSPoint::new(pad, y), NSSize::new(card_w, 206.0)),
+        NSRect::new(NSPoint::new(pad, y), NSSize::new(card_w, 260.0)),
     );
     pane.addSubview(&card2);
 
     let mut cy = 10.0;
+    add_row_title(
+        mtm,
+        &card2,
+        if en {
+            "Show Keyboard & Mouse"
+        } else {
+            "显示键鼠桌面"
+        },
+        Some(if en {
+            "Turn off for Pure Pet Mode (hides keyboard & mouse, keeps companion reactions)."
+        } else {
+            "关闭后进入纯桌宠模式，隐藏键鼠仅展示宠物本体（仍响应打字、点击与看鼠标）。"
+        }),
+        cy,
+        card_w - 80.0,
+    );
+    let show_desk_switch = make_switch(
+        mtm,
+        delegate,
+        card_w - 56.0,
+        cy + 12.0,
+        settings.show_desk,
+        CTRL_SHOW_DESK,
+    );
+    card2.addSubview(&show_desk_switch);
+    cy += 50.0;
+    add_divider(mtm, &card2, cy, card_w);
+    cy += 8.0;
+
     add_row_title(
         mtm,
         &card2,
@@ -1440,7 +1475,7 @@ unsafe fn build_input_pane(
         settings.show_key_labels,
         CTRL_KEY_LABELS,
     ));
-    y += 224.0;
+    y += 278.0;
 
     // Card 3: Sound Effects
     add_section_header(
@@ -1651,6 +1686,7 @@ unsafe fn build_input_pane(
         pane,
         status_label,
         paused_switch,
+        show_desk_switch,
         kb_vol_label,
         mouse_vol_label,
     }

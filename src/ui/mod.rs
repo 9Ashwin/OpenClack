@@ -477,6 +477,15 @@ define_class!(
                             w.sync_dynamic_state(&s.settings, &s.catalog, s.listener.is_some());
                         }
                     }),
+                    menu::TAG_TOGGLE_SHOW_DESK => with_state(|s| {
+                        s.settings.show_desk = !s.settings.show_desk;
+                        s.save_settings();
+                        s.pet.request_redraw();
+                        s.rebuild_tray(mtm);
+                        if let Some(w) = &s.settings_window {
+                            w.sync_dynamic_state(&s.settings, &s.catalog, s.listener.is_some());
+                        }
+                    }),
                     menu::TAG_TOGGLE_PRIVACY => with_state(|s| {
                         s.settings.privacy_mode = !s.settings.privacy_mode;
                         s.save_settings();
@@ -701,6 +710,12 @@ define_class!(
                         settings::CTRL_KEY_BUBBLES => {
                             s.settings.show_key_bubbles = switch_on();
                             s.save_settings();
+                        }
+                        settings::CTRL_SHOW_DESK => {
+                            s.settings.show_desk = switch_on();
+                            s.save_settings();
+                            s.pet.request_redraw();
+                            s.rebuild_tray(mtm);
                         }
                         settings::CTRL_KEY_LABELS => {
                             s.settings.show_key_labels = switch_on();
