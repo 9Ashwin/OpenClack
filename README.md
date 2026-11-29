@@ -14,7 +14,7 @@
     <img src="https://img.shields.io/badge/License-MIT-2563EB?style=flat-square" alt="MIT License" />
   </p>
   <p>
-    <a href="https://github.com/9Ashwin/OpenClack/releases">下载 Release（macOS .dmg / Windows .exe）</a> · <a href="https://codex-pets.net/">Codex Pets 素材库 ↗</a>
+    <a href="https://github.com/9Ashwin/OpenClack/releases">下载 Release（macOS .dmg / Windows .exe）</a> · <a href="https://github.com/9Ashwin/homebrew-tap">Homebrew Tap</a> · <a href="https://codex-pets.net/">Codex Pets 素材库 ↗</a>
   </p>
 </div>
 
@@ -82,12 +82,26 @@
 
 ## 快速安装与构建
 
-### 方式一：直接下载 Release（推荐）
+### 方式一：一行命令安装（推荐）
+
+**macOS（Homebrew，原生支持 Apple Silicon & Intel，自动清理隔离属性）**
+```bash
+brew install --cask 9Ashwin/tap/openclack
+```
+
+**Windows 10 / 11（PowerShell，自动下载最新版 + SHA-256 校验 + 清除拦截标记 + 创建开始菜单快捷方式）**
+```powershell
+irm https://raw.githubusercontent.com/9Ashwin/OpenClack/main/install.ps1 | iex
+```
+
+> 再次运行同一条命令即可直接覆盖升级；安装完成后应用内置自动检查更新与一键重启。
+
+### 方式二：手动下载 Release
 前往 [GitHub Releases](https://github.com/9Ashwin/OpenClack/releases) 下载对应平台安装包：
 - **macOS (Universal · Apple Silicon & Intel, macOS 13+)**：下载 `OpenClack-macOS-Universal.dmg`，拖入 `Applications` 后打开；首次使用按引导在 **系统设置 → 隐私与安全性 → 输入监控** 授权即可。
 - **Windows (Windows 10/11 x64)**：下载单文件绿色版 `OpenClack-Windows-x64.exe`（或 `.zip`），双击即用、无需安装与管理员权限（首次运行若弹出 Windows SmartScreen 提示，点「更多信息 → 仍要运行」即可），右键桌宠或右下角托盘图标即可打开设置。
 
-### 方式二：本地从源码构建
+### 方式三：本地从源码构建
 ```bash
 # 运行格式、静态检查与单元测试
 cargo fmt --check

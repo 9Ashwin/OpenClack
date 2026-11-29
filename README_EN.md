@@ -14,7 +14,7 @@
     <img src="https://img.shields.io/badge/License-MIT-2563EB?style=flat-square" alt="MIT License" />
   </p>
   <p>
-    <a href="https://github.com/9Ashwin/OpenClack/releases">Download Release (macOS .dmg / Windows .exe)</a> · <a href="https://codex-pets.net/">Codex Pets Gallery ↗</a>
+    <a href="https://github.com/9Ashwin/OpenClack/releases">Download Release (macOS .dmg / Windows .exe)</a> · <a href="https://github.com/9Ashwin/homebrew-tap">Homebrew Tap</a> · <a href="https://codex-pets.net/">Codex Pets Gallery ↗</a>
   </p>
 </div>
 
@@ -83,12 +83,26 @@
 
 ## Quick Install & Build
 
-### Option 1: Download Prebuilt Release (Recommended)
+### Option 1: One-Line Install (Recommended)
+
+**macOS (Homebrew — Apple Silicon & Intel Universal, clears quarantine automatically)**
+```bash
+brew install --cask 9Ashwin/tap/openclack
+```
+
+**Windows 10 / 11 (PowerShell — fetches latest release, verifies SHA-256, unblocks file & adds Start Menu shortcut)**
+```powershell
+irm https://raw.githubusercontent.com/9Ashwin/OpenClack/main/install.ps1 | iex
+```
+
+> Re-run the same command anytime to upgrade cleanly, or use the built-in 1-click auto-updater.
+
+### Option 2: Download Prebuilt Release
 Grab the latest release from [GitHub Releases](https://github.com/9Ashwin/OpenClack/releases):
 - **macOS (Universal · Apple Silicon & Intel, macOS 13+)**: Download `OpenClack-macOS-Universal.dmg`, drag to `Applications`, and grant **Input Monitoring** on first launch.
 - **Windows (Windows 10/11 x64)**: Download portable `OpenClack-Windows-x64.exe` (or `.zip`), double-click to run — no installer or admin rights required (if Windows SmartScreen prompts on first launch, click **More info → Run anyway**). Right-click the pet or taskbar tray icon for Settings.
 
-### Option 2: Build from Source
+### Option 3: Build from Source
 ```bash
 # Check formatting, lints, and tests
 cargo fmt --check

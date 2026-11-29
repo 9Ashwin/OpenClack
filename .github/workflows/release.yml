@@ -58,6 +58,15 @@ jobs:
           Copy-Item target/release/OpenClack.exe release/OpenClack-Windows-x64.exe
           Compress-Archive -Path release/OpenClack-Windows-x64.exe, LICENSE -DestinationPath release/OpenClack-Windows-x64.zip -Force
           Get-ChildItem release/
+      - name: Validate install.ps1 PowerShell syntax
+        run: |
+          $errors = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseFile("$PWD\install.ps1", [ref]$null, [ref]$errors)
+          if ($errors -and $errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Error $_.ToString() }
+            exit 1
+          }
+          Write-Host "install.ps1 syntax OK"
       - name: Render real Windows Direct2D & Win32 Settings visual QA screenshots
         run: |
           ./release/OpenClack-Windows-x64.exe --render-preview win-preview
@@ -79,6 +88,7 @@ jobs:
     needs: [macos, windows]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
@@ -88,7 +98,19 @@ jobs:
         run: |
           TAG="${GITHUB_REF#refs/tags/}"
           cat > release-notes.md <<'NOTES'
-          ## 不同系统该下载哪个安装包？
+          ## 一键命令安装（推荐）
+
+          **macOS（Homebrew，自动解除隔离属性，支持 Apple Silicon & Intel）**
+          ```bash
+          brew install --cask 9Ashwin/tap/openclack
+          ```
+
+          **Windows 10 / 11（PowerShell，自动下载最新版 + SHA-256 校验 + 创建开始菜单快捷方式）**
+          ```powershell
+          irm https://raw.githubusercontent.com/9Ashwin/OpenClack/main/install.ps1 | iex
+          ```
+
+          ## 手动下载对应系统安装包
 
           | 你的系统 / 芯片 | 下载文件 | 使用方式 |
           | --- | --- | --- |
@@ -121,4 +143,22 @@ jobs:
               artifacts/openclack-windows-x64/OpenClack-Windows-x64.zip \
               --title "OpenClack $TAG（macOS 通用版 + Windows 原生版）" \
               --notes-file release-notes.md
+          fi
+      - name: Sync Homebrew Tap (9Ashwin/homebrew-tap)
+        if: ${{ secrets.HOMEBREW_TAP_TOKEN != '' }}
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          VERSION="${TAG#v}"
+          SHA256="$(sha256sum artifacts/openclack-macos-universal/OpenClack-macOS-Universal.dmg | awk '{print $1}')"
+          git clone "https://x-access-token:${TAP_TOKEN}@github.com/9Ashwin/homebrew-tap.git" tap-repo
+          sh tools/update-homebrew-cask.sh "$VERSION" "$SHA256" tap-repo
+          cd tap-repo
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet; then
+            git add Casks/openclack.rb
+            git commit -m "chore(openclack): bump to v${VERSION}"
+            git push origin main
           fi
