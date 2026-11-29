@@ -30,7 +30,7 @@ use windows::{
     core::PCWSTR,
     Win32::{
         Foundation::{GetLastError, ERROR_ALREADY_EXISTS, HWND, LPARAM, LRESULT, POINT, WPARAM},
-        Graphics::Gdi::{BeginPaint, EndPaint, HDC, PAINTSTRUCT},
+        Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, HDC, PAINTSTRUCT},
         System::{
             Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED},
             Threading::CreateMutexW,
@@ -40,14 +40,14 @@ use windows::{
                 InitCommonControlsEx, ICC_BAR_CLASSES, ICC_STANDARD_CLASSES, INITCOMMONCONTROLSEX,
             },
             HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2},
-            Input::KeyboardAndMouse::{ReleaseCapture, SetCapture},
+            Input::KeyboardAndMouse::{GetFocus, ReleaseCapture, SetCapture, VK_RETURN},
             WindowsAndMessaging::{
                 DefWindowProcW, DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW,
                 IsDialogMessageW, KillTimer, PostMessageW, PostQuitMessage, SetTimer,
                 TranslateMessage, CBN_SELCHANGE, MSG, WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT,
                 WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND,
-                WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT,
-                WM_PRINTCLIENT, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER,
+                WM_KEYDOWN, WM_KEYLAST, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
+                WM_MOUSEMOVE, WM_PAINT, WM_PRINTCLIENT, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER,
             },
         },
     },
@@ -85,6 +85,7 @@ struct AppState {
     idle_frame_counter: u8,
     hidden_by_fullscreen: bool,
     needs_present: bool,
+    last_download_error: String,
 }
 
 struct PreviewSettingsCtx {
@@ -207,7 +208,7 @@ impl AppState {
         self.needs_present = true;
     }
 
-    unsafe fn open_settings(&mut self, tab: Option<usize>) {
+    unsafe fn ensure_settings_window(&mut self, tab: Option<usize>) -> Option<HWND> {
         if self.settings_window.is_none() {
             if let Ok(win) =
                 SettingsWindow::new(Some(settings_wnd_proc), &self.settings, &self.catalog)
@@ -220,13 +221,15 @@ impl AppState {
                 win.select_tab(t);
             }
             win.sync_dynamic_state(&self.settings, &self.catalog);
-            win.show();
+            Some(win.hwnd)
+        } else {
+            None
         }
     }
 
     fn copy_diagnostics(&self) {
         let diag = format!(
-            "OpenClack {}\nOS: Windows\nRawInputConnected: {}\nBreed: {}\nScale: {:.0}%\nPerspective: {}\nCatsLoaded: {}\nPaused: {}\nPrivacyMode: {}",
+            "OpenClack {}\nOS: Windows\nRawInputConnected: {}\nBreed: {}\nScale: {:.0}%\nPerspective: {}\nCatsLoaded: {}\nPaused: {}\nPrivacyMode: {}\nLastDownloadError: {}",
             env!("CARGO_PKG_VERSION"),
             self.listener.is_some(),
             self.settings.breed,
@@ -235,6 +238,11 @@ impl AppState {
             self.catalog.cats.len(),
             self.settings.paused,
             self.settings.privacy_mode,
+            if self.last_download_error.is_empty() {
+                "none"
+            } else {
+                &self.last_download_error
+            },
         );
         platform::copy_to_clipboard(&diag);
     }
@@ -289,6 +297,7 @@ impl AppState {
             self.downloading.remove(&res.pet_id);
             match res.outcome {
                 Ok(name) => {
+                    self.last_download_error.clear();
                     downloaded_any = true;
                     self.reload_catalog();
                     let en = self.settings.use_english();
@@ -303,6 +312,7 @@ impl AppState {
                     }
                 }
                 Err(err) => {
+                    self.last_download_error = format!("{}: {err}", res.pet_id);
                     if res.activate_after {
                         self.set_custom_status(&err);
                     }
@@ -421,7 +431,8 @@ impl AppState {
                 }
             }
             tray::CMD_OPEN_SETTINGS => {
-                self.open_settings(None);
+                // Handled outside `with_state` so ShowWindow -> WM_PAINT never hits an active RefCell borrow
+                let _ = PostMessageW(self.pet.hwnd, tray::WM_OPEN_SETTINGS, WPARAM(0), LPARAM(0));
             }
             tray::CMD_TOGGLE_PAUSE => {
                 self.settings.paused = !self.settings.paused;
@@ -462,6 +473,18 @@ impl AppState {
     }
 }
 
+unsafe fn open_settings_outside_state(tab: Option<usize>) {
+    if let Some(shwnd) = with_state(|s| s.ensure_settings_window(tab)).flatten() {
+        SettingsWindow::show_hwnd(shwnd);
+    }
+}
+
+unsafe fn show_context_menu_outside_state(hwnd: HWND) {
+    if let Some((settings, catalog)) = with_state(|s| (s.settings.clone(), s.catalog.clone())) {
+        tray::show_context_menu(hwnd, &settings, &catalog);
+    }
+}
+
 unsafe extern "system" fn pet_wnd_proc(
     hwnd: HWND,
     msg: u32,
@@ -476,14 +499,14 @@ unsafe extern "system" fn pet_wnd_proc(
         tray::WM_TRAY_ICON => {
             let ev = (lparam.0 & 0xFFFF) as u32;
             if ev == WM_RBUTTONUP {
-                with_state(|s| tray::show_context_menu(hwnd, &s.settings, &s.catalog));
-            } else if ev == WM_LBUTTONDBLCLK {
-                with_state(|s| s.open_settings(None));
+                show_context_menu_outside_state(hwnd);
+            } else if ev == WM_LBUTTONDBLCLK || ev == WM_LBUTTONUP {
+                open_settings_outside_state(None);
             }
             LRESULT(0)
         }
         tray::WM_OPEN_SETTINGS => {
-            with_state(|s| s.open_settings(None));
+            open_settings_outside_state(None);
             LRESULT(0)
         }
         WM_COMMAND => {
@@ -532,7 +555,7 @@ unsafe extern "system" fn pet_wnd_proc(
             LRESULT(0)
         }
         WM_RBUTTONUP => {
-            with_state(|s| tray::show_context_menu(hwnd, &s.settings, &s.catalog));
+            show_context_menu_outside_state(hwnd);
             LRESULT(0)
         }
         WM_DPICHANGED => {
@@ -775,8 +798,8 @@ unsafe fn dispatch_settings_action(hwnd: HWND, action: SettingsAction) {
             if let Some(mut old) = s.settings_window.take() {
                 old.destroy();
             }
-            s.open_settings(Some(tab));
         });
+        open_settings_outside_state(Some(tab));
     }
 }
 
@@ -817,7 +840,7 @@ unsafe extern "system" fn settings_wnd_proc(
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
             let hdc = BeginPaint(hwnd, &mut ps);
-            let painted = with_state(|s| {
+            let mut painted = with_state(|s| {
                 if let Some(w) = s.settings_window.as_mut() {
                     w.paint(hdc, &s.settings, &s.catalog, s.listener.is_some());
                     true
@@ -827,11 +850,17 @@ unsafe extern "system" fn settings_wnd_proc(
             })
             .unwrap_or(false);
             if !painted {
-                with_preview(|p| {
+                painted = with_preview(|p| {
                     p.win.paint(hdc, &p.settings, &p.catalog, true);
-                });
+                    true
+                })
+                .unwrap_or(false);
             }
             let _ = EndPaint(hwnd, &ps);
+            if !painted {
+                // Retry cleanly on next message-loop turn if state was momentarily busy.
+                let _ = InvalidateRect(hwnd, None, false);
+            }
             LRESULT(0)
         }
         WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => {
@@ -1053,6 +1082,7 @@ pub fn run_app(open_settings_on_start: bool) {
             idle_frame_counter: 0,
             hidden_by_fullscreen: false,
             needs_present: true,
+            last_download_error: String::new(),
         };
 
         // Prefetch active realistic cat (plus a second one for instant handover!)
@@ -1080,18 +1110,33 @@ pub fn run_app(open_settings_on_start: bool) {
         let _ = SetTimer(pet_hwnd, TIMER_TICK_ID, 16, None);
 
         if open_settings_on_start {
-            with_state(|s| s.open_settings(Some(0)));
+            open_settings_outside_state(Some(0));
         }
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-            // Allow standard keyboard navigation & Ctrl+V inside Settings window
-            let handled = with_state(|s| {
+            // IMPORTANT: Always release `STATE` borrow BEFORE calling IsDialogMessageW / DispatchMessageW!
+            // Only forward keyboard messages to IsDialogMessageW so WM_PAINT & mouse events go directly
+            // to settings_wnd_proc cleanly without re-entering RefCell borrows.
+            let settings_info = with_state(|s| {
                 s.settings_window
                     .as_ref()
-                    .is_some_and(|w| IsDialogMessageW(w.hwnd, &msg).as_bool())
+                    .map(|w| (w.hwnd, w.url_edit_hwnd()))
             })
-            .unwrap_or(false);
+            .flatten();
+
+            let mut handled = false;
+            if let Some((shwnd, url_hwnd)) = settings_info {
+                if msg.message == WM_KEYDOWN
+                    && msg.wParam.0 == VK_RETURN.0 as usize
+                    && GetFocus() == url_hwnd
+                {
+                    dispatch_settings_action(shwnd, SettingsAction::ImportUrl);
+                    handled = true;
+                } else if (WM_KEYDOWN..=WM_KEYLAST).contains(&msg.message) {
+                    handled = IsDialogMessageW(shwnd, &msg).as_bool();
+                }
+            }
             if !handled {
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);

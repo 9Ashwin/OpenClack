@@ -81,12 +81,20 @@ pub use mac::download_https;
 mod win {
     use windows::{
         core::PCWSTR,
-        Win32::Networking::WinHttp::{
-            WinHttpCloseHandle, WinHttpConnect, WinHttpCrackUrl, WinHttpOpen, WinHttpOpenRequest,
-            WinHttpQueryDataAvailable, WinHttpQueryHeaders, WinHttpReadData,
-            WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetTimeouts, URL_COMPONENTS,
-            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_FLAG_SECURE, WINHTTP_QUERY_FLAG_NUMBER,
-            WINHTTP_QUERY_STATUS_CODE,
+        Win32::{
+            Foundation::{GlobalFree, HGLOBAL},
+            Networking::WinHttp::{
+                WinHttpCloseHandle, WinHttpConnect, WinHttpCrackUrl,
+                WinHttpGetIEProxyConfigForCurrentUser, WinHttpOpen, WinHttpOpenRequest,
+                WinHttpQueryDataAvailable, WinHttpQueryHeaders, WinHttpReadData,
+                WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption, WinHttpSetTimeouts,
+                URL_COMPONENTS, WINHTTP_ACCESS_TYPE, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                WINHTTP_ACCESS_TYPE_NAMED_PROXY, WINHTTP_ACCESS_TYPE_NO_PROXY,
+                WINHTTP_CURRENT_USER_IE_PROXY_CONFIG, WINHTTP_FLAG_SECURE,
+                WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2, WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3,
+                WINHTTP_OPTION_SECURE_PROTOCOLS, WINHTTP_QUERY_FLAG_NUMBER,
+                WINHTTP_QUERY_STATUS_CODE,
+            },
         },
     };
 
@@ -103,6 +111,170 @@ mod win {
 
     fn to_wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    /// Detect manual system proxy (e.g. Clash / v2rayN / Windows Internet Settings or HTTPS_PROXY env)
+    /// so WinHTTP connects immediately without hanging on WPAD auto-detection.
+    unsafe fn detect_system_proxy() -> Option<(String, Option<String>)> {
+        let mut cfg = WINHTTP_CURRENT_USER_IE_PROXY_CONFIG::default();
+        if WinHttpGetIEProxyConfigForCurrentUser(&mut cfg).is_ok() {
+            let proxy = if !cfg.lpszProxy.is_null() {
+                let s = cfg.lpszProxy.to_string().unwrap_or_default();
+                let _ = GlobalFree(HGLOBAL(cfg.lpszProxy.0 as *mut _));
+                Some(s)
+            } else {
+                None
+            };
+            let bypass = if !cfg.lpszProxyBypass.is_null() {
+                let s = cfg.lpszProxyBypass.to_string().unwrap_or_default();
+                let _ = GlobalFree(HGLOBAL(cfg.lpszProxyBypass.0 as *mut _));
+                Some(s)
+            } else {
+                None
+            };
+            if !cfg.lpszAutoConfigUrl.is_null() {
+                let _ = GlobalFree(HGLOBAL(cfg.lpszAutoConfigUrl.0 as *mut _));
+            }
+            if let Some(p) = proxy.filter(|s| !s.trim().is_empty()) {
+                return Some((p, bypass.filter(|s| !s.trim().is_empty())));
+            }
+        }
+        for key in [
+            "HTTPS_PROXY",
+            "https_proxy",
+            "HTTP_PROXY",
+            "http_proxy",
+            "ALL_PROXY",
+        ] {
+            if let Ok(val) = std::env::var(key) {
+                let cleaned = val
+                    .trim()
+                    .trim_start_matches("https://")
+                    .trim_start_matches("http://")
+                    .trim_end_matches('/')
+                    .to_string();
+                if !cleaned.is_empty() {
+                    return Some((cleaned, None));
+                }
+            }
+        }
+        None
+    }
+
+    unsafe fn attempt_download(
+        host: &str,
+        port: u16,
+        full_path: &str,
+        max_bytes: usize,
+        access_type: WINHTTP_ACCESS_TYPE,
+        proxy: Option<&str>,
+        bypass: Option<&str>,
+    ) -> Result<Vec<u8>, String> {
+        let ua = to_wide("OpenClack/0.2 (Windows)");
+        let proxy_w = proxy.map(to_wide);
+        let bypass_w = bypass.map(to_wide);
+        let session = WinHttpHandle(WinHttpOpen(
+            PCWSTR(ua.as_ptr()),
+            access_type,
+            proxy_w
+                .as_ref()
+                .map_or(PCWSTR::null(), |v| PCWSTR(v.as_ptr())),
+            bypass_w
+                .as_ref()
+                .map_or(PCWSTR::null(), |v| PCWSTR(v.as_ptr())),
+            0,
+        ));
+        if session.0.is_null() {
+            return Err("初始化 WinHTTP 失败".into());
+        }
+        let _ = WinHttpSetTimeouts(session.0, 10_000, 10_000, 12_000, 25_000);
+        let tls_flags: u32 =
+            WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
+        let _ = WinHttpSetOption(
+            Some(session.0),
+            WINHTTP_OPTION_SECURE_PROTOCOLS,
+            Some(std::slice::from_raw_parts(
+                &tls_flags as *const u32 as *const u8,
+                std::mem::size_of::<u32>(),
+            )),
+        );
+
+        let wide_host = to_wide(host);
+        let connect = WinHttpHandle(WinHttpConnect(
+            session.0,
+            PCWSTR(wide_host.as_ptr()),
+            port,
+            0,
+        ));
+        if connect.0.is_null() {
+            return Err("连接服务器失败，请检查网络或代理设置".into());
+        }
+
+        let verb = to_wide("GET");
+        let wide_path = to_wide(full_path);
+        let request = WinHttpHandle(WinHttpOpenRequest(
+            connect.0,
+            PCWSTR(verb.as_ptr()),
+            PCWSTR(wide_path.as_ptr()),
+            PCWSTR::null(),
+            PCWSTR::null(),
+            std::ptr::null(),
+            WINHTTP_FLAG_SECURE,
+        ));
+        if request.0.is_null() {
+            return Err("创建 HTTPS 请求失败".into());
+        }
+
+        WinHttpSendRequest(request.0, None, None, 0, 0, 0)
+            .map_err(|e| format!("发送请求失败：{e}"))?;
+
+        WinHttpReceiveResponse(request.0, std::ptr::null_mut())
+            .map_err(|e| format!("接收响应失败：{e}"))?;
+
+        let mut status_code: u32 = 0;
+        let mut status_len = std::mem::size_of::<u32>() as u32;
+        let _ = WinHttpQueryHeaders(
+            request.0,
+            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+            PCWSTR::null(),
+            Some(&mut status_code as *mut u32 as *mut core::ffi::c_void),
+            &mut status_len,
+            std::ptr::null_mut(),
+        );
+        if !(200..300).contains(&status_code) {
+            return Err(format!("下载失败：HTTP {status_code}"));
+        }
+
+        let mut out = Vec::new();
+        loop {
+            let mut avail: u32 = 0;
+            WinHttpQueryDataAvailable(request.0, &mut avail)
+                .map_err(|e| format!("读取数据长度失败：{e}"))?;
+            if avail == 0 {
+                break;
+            }
+            let to_read = (avail as usize).min(64 * 1024);
+            let mut chunk = vec![0u8; to_read];
+            let mut read: u32 = 0;
+            WinHttpReadData(
+                request.0,
+                chunk.as_mut_ptr() as *mut core::ffi::c_void,
+                to_read as u32,
+                &mut read,
+            )
+            .map_err(|e| format!("读取下载内容失败：{e}"))?;
+            if read == 0 {
+                break;
+            }
+            if out.len() + read as usize > max_bytes {
+                return Err(format!(
+                    "文件超过大小限制（最大 {} MiB）",
+                    max_bytes / (1024 * 1024)
+                ));
+            }
+            out.extend_from_slice(&chunk[..read as usize]);
+        }
+        Ok(out)
     }
 
     pub fn download_https(url: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
@@ -141,97 +313,44 @@ mod win {
             if full_path.is_empty() {
                 full_path.push('/');
             }
-
-            let ua = to_wide("OpenClack/0.2 (Windows)");
-            let session = WinHttpHandle(WinHttpOpen(
-                PCWSTR(ua.as_ptr()),
-                WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-                PCWSTR::null(),
-                PCWSTR::null(),
-                0,
-            ));
-            if session.0.is_null() {
-                return Err("初始化 WinHTTP 失败".into());
-            }
-            let _ = WinHttpSetTimeouts(session.0, 15_000, 15_000, 15_000, 30_000);
-
-            let wide_host = to_wide(&host);
             let port = if comps.nPort == 0 { 443 } else { comps.nPort };
-            let connect = WinHttpHandle(WinHttpConnect(
-                session.0,
-                PCWSTR(wide_host.as_ptr()),
+
+            // 1. Prefer explicit system proxy (Clash/v2rayN/Windows Internet Settings) to avoid WPAD stalls.
+            if let Some((proxy, bypass)) = detect_system_proxy() {
+                if let Ok(bytes) = attempt_download(
+                    &host,
+                    port,
+                    &full_path,
+                    max_bytes,
+                    WINHTTP_ACCESS_TYPE_NAMED_PROXY,
+                    Some(&proxy),
+                    bypass.as_deref(),
+                ) {
+                    return Ok(bytes);
+                }
+            }
+            // 2. Try automatic proxy (PAC / WinHTTP auto-config).
+            if let Ok(bytes) = attempt_download(
+                &host,
                 port,
-                0,
-            ));
-            if connect.0.is_null() {
-                return Err("连接服务器失败，请检查网络或代理设置".into());
+                &full_path,
+                max_bytes,
+                WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                None,
+                None,
+            ) {
+                return Ok(bytes);
             }
-
-            let verb = to_wide("GET");
-            let wide_path = to_wide(&full_path);
-            let request = WinHttpHandle(WinHttpOpenRequest(
-                connect.0,
-                PCWSTR(verb.as_ptr()),
-                PCWSTR(wide_path.as_ptr()),
-                PCWSTR::null(),
-                PCWSTR::null(),
-                std::ptr::null(),
-                WINHTTP_FLAG_SECURE,
-            ));
-            if request.0.is_null() {
-                return Err("创建 HTTPS 请求失败".into());
-            }
-
-            WinHttpSendRequest(request.0, None, None, 0, 0, 0)
-                .map_err(|e| format!("发送请求失败：{e}"))?;
-
-            WinHttpReceiveResponse(request.0, std::ptr::null_mut())
-                .map_err(|e| format!("接收响应失败：{e}"))?;
-
-            let mut status_code: u32 = 0;
-            let mut status_len = std::mem::size_of::<u32>() as u32;
-            let _ = WinHttpQueryHeaders(
-                request.0,
-                WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                PCWSTR::null(),
-                Some(&mut status_code as *mut u32 as *mut core::ffi::c_void),
-                &mut status_len,
-                std::ptr::null_mut(),
-            );
-            if !(200..300).contains(&status_code) {
-                return Err(format!("下载失败：HTTP {status_code}"));
-            }
-
-            let mut out = Vec::new();
-            loop {
-                let mut avail: u32 = 0;
-                WinHttpQueryDataAvailable(request.0, &mut avail)
-                    .map_err(|e| format!("读取数据长度失败：{e}"))?;
-                if avail == 0 {
-                    break;
-                }
-                let to_read = (avail as usize).min(64 * 1024);
-                let mut chunk = vec![0u8; to_read];
-                let mut read: u32 = 0;
-                WinHttpReadData(
-                    request.0,
-                    chunk.as_mut_ptr() as *mut core::ffi::c_void,
-                    to_read as u32,
-                    &mut read,
-                )
-                .map_err(|e| format!("读取下载内容失败：{e}"))?;
-                if read == 0 {
-                    break;
-                }
-                if out.len() + read as usize > max_bytes {
-                    return Err(format!(
-                        "文件超过大小限制（最大 {} MiB）",
-                        max_bytes / (1024 * 1024)
-                    ));
-                }
-                out.extend_from_slice(&chunk[..read as usize]);
-            }
-            Ok(out)
+            // 3. Final direct fallback (no proxy).
+            attempt_download(
+                &host,
+                port,
+                &full_path,
+                max_bytes,
+                WINHTTP_ACCESS_TYPE_NO_PROXY,
+                None,
+                None,
+            )
         }
     }
 }

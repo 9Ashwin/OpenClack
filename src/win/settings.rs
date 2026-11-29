@@ -608,10 +608,18 @@ impl SettingsWindow {
         let _ = InvalidateRect(self.hwnd, None, false);
     }
 
+    pub unsafe fn show_hwnd(hwnd: HWND) {
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        let _ = SetForegroundWindow(hwnd);
+        let _ = InvalidateRect(hwnd, None, false);
+    }
+
+    pub fn url_edit_hwnd(&self) -> HWND {
+        self.url_edit
+    }
+
     pub unsafe fn show(&self) {
-        let _ = ShowWindow(self.hwnd, SW_SHOW);
-        let _ = SetForegroundWindow(self.hwnd);
-        self.request_repaint();
+        Self::show_hwnd(self.hwnd);
     }
 
     pub unsafe fn hide(&self) {
@@ -756,7 +764,30 @@ impl SettingsWindow {
             _ => self.draw_tab_about(settings),
         }
 
-        let _ = self.rt.EndDraw(None, None);
+        if self.rt.EndDraw(None, None).is_err() {
+            // Recreate Direct2D DC render target on GPU sleep/resume or driver reset
+            let rt_props = D2D1_RENDER_TARGET_PROPERTIES {
+                r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                },
+                dpiX: 96.0,
+                dpiY: 96.0,
+                usage: D2D1_RENDER_TARGET_USAGE_NONE,
+                minLevel: D2D1_FEATURE_LEVEL_DEFAULT,
+            };
+            if let Ok(new_rt) = self.d2d.CreateDCRenderTarget(&rt_props) {
+                self.rt = new_rt;
+                self.thumbs.clear();
+                self.app_icon_bmp = load_d2d_bitmap_from_bytes(
+                    &self.rt,
+                    include_bytes!("../../assets/app-icon.png"),
+                );
+                let _ = InvalidateRect(self.hwnd, None, false);
+            }
+            return;
+        }
         let _ = BitBlt(dst_hdc, 0, 0, w, h, surf.hdc, 0, 0, SRCCOPY);
     }
 
