@@ -1,0 +1,103 @@
+mod animation;
+mod audio;
+mod keymap;
+mod model;
+mod network;
+mod platform;
+mod render;
+mod ui;
+
+use std::{path::PathBuf, process::ExitCode};
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().collect();
+
+    if args.get(1).is_some_and(|a| a == "--version" || a == "-V") {
+        println!("OpenClack {}", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
+    }
+
+    if args.get(1).is_some_and(|a| a == "--render-demo") {
+        let dir = args
+            .get(2)
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("build/demo"));
+        match ui::render_demo_assets(&dir) {
+            Ok(()) => {
+                println!(
+                    "{}",
+                    serde_json::json!({"ok": true, "dir": dir.to_string_lossy()})
+                );
+                return ExitCode::SUCCESS;
+            }
+            Err(err) => {
+                eprintln!("{}", serde_json::json!({"ok": false, "error": err}));
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+
+    if args.get(1).is_some_and(|a| a == "--render-preview") {
+        let dir = args
+            .get(2)
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("build/preview"));
+        match ui::render_preview_suite(&dir) {
+            Ok(()) => {
+                println!(
+                    "{}",
+                    serde_json::json!({"ok": true, "dir": dir.to_string_lossy()})
+                );
+                return ExitCode::SUCCESS;
+            }
+            Err(err) => {
+                eprintln!("{}", serde_json::json!({"ok": false, "error": err}));
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+
+    if args.get(1).is_some_and(|a| a == "--import-cat") {
+        let Some(src) = args.get(2) else {
+            eprintln!(
+                "{}",
+                serde_json::json!({"applied": false, "error": "missing path or codex-pets id/url after --import-cat"})
+            );
+            return ExitCode::FAILURE;
+        };
+        let base = model::app_support_dir();
+        let src_path = std::path::Path::new(src);
+        let imported = if src_path.exists() {
+            model::import_cat_from_path(&base, src_path)
+        } else {
+            ui::import_codex_pet_from_input(src)
+        };
+        match imported {
+            Ok(theme) => {
+                let queued = model::queue_cat_activation(&base, &theme.id).is_ok();
+                println!(
+                    "{}",
+                    serde_json::json!({
+                        "applied": queued,
+                        "id": theme.id,
+                        "name": theme.name,
+                        "layout": theme.sprite_layout,
+                    })
+                );
+                return if queued {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::FAILURE
+                };
+            }
+            Err(err) => {
+                eprintln!("{}", serde_json::json!({"applied": false, "error": err}));
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+
+    let open_settings = args.iter().any(|a| a == "--settings");
+    ui::run_app(open_settings);
+    ExitCode::SUCCESS
+}

@@ -1,0 +1,27 @@
+[package]
+name = "openclack"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Native macOS keyboard & mouse synced desktop cat companion"
+
+[[bin]]
+name = "OpenClack"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+objc2 = "0.6.4"
+objc2-foundation = "0.3.2"
+objc2-app-kit = "0.3.2"
+block2 = "0.6.2"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+opt-level = "s"
+panic = "abort"

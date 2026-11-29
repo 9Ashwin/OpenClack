@@ -1,0 +1,7 @@
+/target
+/build
+/release
+/.local
+/.idea
+.DS_Store
+*.swp
