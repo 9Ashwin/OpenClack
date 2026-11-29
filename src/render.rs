@@ -73,15 +73,17 @@ thread_local! {
 pub const SCENE_W: f64 = 480.0;
 pub const SCENE_H: f64 = 360.0;
 
-// Perspective keyboard geometry in logical scene coordinates (origin top-left, flipped view).
+// User-facing desk geometry in logical scene coordinates (origin top-left, flipped view):
+// Upright readable QWERTY keyboard on the left, ergonomic mouse on the right, companion behind the desk!
 const KB_TOP_Y: f64 = 266.0;
 const KB_BOT_Y: f64 = 330.0;
-const KB_CENTER_X: f64 = 276.0;
+const KB_CENTER_X: f64 = 204.0;
 const KB_TOP_W: f64 = 224.0;
 const KB_BOT_W: f64 = 246.0;
 
-const MOUSE_REST_X: f64 = 108.0;
+const MOUSE_REST_X: f64 = 374.0;
 const MOUSE_REST_Y: f64 = 302.0;
+const DESK_CENTER_X: f64 = 232.0;
 
 fn ns_color(rgb: Rgb, alpha: f64) -> Retained<NSColor> {
     NSColor::colorWithSRGBRed_green_blue_alpha(rgb.r, rgb.g, rgb.b, alpha)
@@ -124,8 +126,8 @@ pub fn keyboard_point(nx: f64, ny: f64) -> (f64, f64) {
 }
 
 pub fn mouse_point(anim: &AnimationState) -> (f64, f64) {
-    // Allow generous sweep left/up/down while clamping right excursion so mouse never clips under keyboard.
-    let mx = anim.mouse_x.clamp(-1.0, 0.55) * 32.0;
+    // Allow generous sweep right/up/down while clamping left excursion so mouse never clips under keyboard.
+    let mx = anim.mouse_x.clamp(-0.55, 1.0) * 32.0;
     let my = anim.mouse_y.clamp(-1.0, 1.0) * 22.0;
     (MOUSE_REST_X + mx, MOUSE_REST_Y + my)
 }
@@ -247,7 +249,8 @@ unsafe fn draw_mouse(anim: &AnimationState, active: bool, palette: KeyboardPalet
     ctx.saveGraphicsState();
     let t = NSAffineTransform::transform();
     t.translateXBy_yBy(mx, my);
-    t.rotateByDegrees(-8.0 + anim.mouse_x * 14.0);
+    // Natural slight ergonomic tilt toward right hand
+    t.rotateByDegrees(8.0 + anim.mouse_x * 14.0);
     t.concat();
 
     // Outer ergonomic shell (upright viewer perspective: Left button = left half, Right button = right half!)
@@ -327,7 +330,7 @@ unsafe fn draw_mouse(anim: &AnimationState, active: bool, palette: KeyboardPalet
     ctx.restoreGraphicsState();
 }
 
-const KB_CACHE_X: f64 = 144.0;
+const KB_CACHE_X: f64 = 72.0;
 const KB_CACHE_Y: f64 = 258.0;
 const KB_CACHE_W: f64 = 264.0;
 const KB_CACHE_H: f64 = 88.0;
@@ -465,15 +468,8 @@ unsafe fn draw_single_keycap(
             ns_color(palette.legend, 0.88)
         };
         let font_size = if key.cap.len() > 2 { 5.0 } else { 6.2 };
-        if let Some(ctx) = NSGraphicsContext::currentContext() {
-            ctx.saveGraphicsState();
-            let t = NSAffineTransform::transform();
-            t.translateXBy_yBy(cx, cy);
-            t.rotateByDegrees(180.0);
-            t.concat();
-            draw_centered_text(key.cap, 0.0, 0.0, font_size, true, &text_col);
-            ctx.restoreGraphicsState();
-        }
+        // Upright user-facing keycap legends!
+        draw_centered_text(key.cap, cx, cy, font_size, true, &text_col);
     }
 }
 
@@ -652,7 +648,7 @@ unsafe fn draw_keyboard(anim: &AnimationState, settings: &Settings, palette: Key
 
 unsafe fn draw_loading_companion_placeholder(cat: &CatTheme, time: f64, english: bool) {
     let pulse = 0.65 + 0.35 * (time * 3.2).sin();
-    let cx = KB_CENTER_X;
+    let cx = DESK_CENTER_X;
     let cy = KB_TOP_Y - 56.0;
     let w = 188.0;
     let h = 44.0;
@@ -885,17 +881,17 @@ unsafe fn draw_handover_cats(
     match phase {
         HandoverPhase::Approach => {
             let e = ease_in_out(p);
-            let in_x = lerp(42.0, KB_CENTER_X - 76.0, e);
+            let in_x = lerp(42.0, DESK_CENTER_X - 76.0, e);
             let out_x = lerp(
-                KB_CENTER_X,
-                KB_CENTER_X + 76.0,
+                DESK_CENTER_X,
+                DESK_CENTER_X + 76.0,
                 ease_out_cubic((p - 0.35).max(0.0) / 0.65),
             );
             if p < 0.45 {
                 draw_handover_actor(
                     outgoing,
                     catalog,
-                    KB_CENTER_X,
+                    DESK_CENTER_X,
                     ground_y,
                     HandoverActorPose::Idle { look_left: true },
                     time,
@@ -932,7 +928,7 @@ unsafe fn draw_handover_cats(
             draw_handover_actor(
                 incoming,
                 catalog,
-                KB_CENTER_X - 72.0 + tremble,
+                DESK_CENTER_X - 72.0 + tremble,
                 ground_y - bob * 0.4,
                 HandoverActorPose::Duel {
                     facing_right: true,
@@ -943,7 +939,7 @@ unsafe fn draw_handover_cats(
             draw_handover_actor(
                 outgoing,
                 catalog,
-                KB_CENTER_X + 72.0 - tremble,
+                DESK_CENTER_X + 72.0 - tremble,
                 ground_y - bob * 0.4,
                 HandoverActorPose::Duel {
                     facing_right: false,
@@ -951,12 +947,12 @@ unsafe fn draw_handover_cats(
                 },
                 time,
             );
-            draw_duel_sparks(KB_CENTER_X, ground_y - 118.0, time);
+            draw_duel_sparks(DESK_CENTER_X, ground_y - 118.0, time);
         }
         HandoverPhase::Retreat => {
             let e = ease_in_out(p);
-            let out_x = lerp(KB_CENTER_X + 72.0, SCENE_W + 76.0, e);
-            let in_x = lerp(KB_CENTER_X - 72.0, KB_CENTER_X - 36.0, e * 0.5);
+            let out_x = lerp(DESK_CENTER_X + 72.0, SCENE_W + 76.0, e);
+            let in_x = lerp(DESK_CENTER_X - 72.0, DESK_CENTER_X - 36.0, e * 0.5);
             draw_handover_actor(
                 incoming,
                 catalog,
@@ -983,7 +979,7 @@ unsafe fn draw_handover_cats(
         HandoverPhase::Settle => {
             let e = ease_in_out(p);
             if p < 0.55 {
-                let in_x = lerp(KB_CENTER_X - 54.0, KB_CENTER_X, e / 0.55);
+                let in_x = lerp(DESK_CENTER_X - 54.0, DESK_CENTER_X, e / 0.55);
                 draw_handover_actor(
                     incoming,
                     catalog,
@@ -999,7 +995,7 @@ unsafe fn draw_handover_cats(
                 draw_handover_actor(
                     incoming,
                     catalog,
-                    KB_CENTER_X,
+                    DESK_CENTER_X,
                     ground_y,
                     HandoverActorPose::Settle {
                         bounce: (1.0 - (p - 0.55) / 0.45) * 0.8,
@@ -1162,7 +1158,7 @@ unsafe fn draw_custom_companion(
         } else {
             anim.body_bob * 2.0
         };
-        let cx = KB_CENTER_X - anim.mouse_blend * 10.0 + anim.gaze_x * 4.0;
+        let cx = DESK_CENTER_X + anim.mouse_blend * 18.0 + anim.gaze_x * 5.0;
         let (draw_w, draw_h) = sprite_draw_size(sprite, 204.0);
         let dest = rect(
             cx - draw_w * 0.5,
@@ -1295,7 +1291,7 @@ unsafe fn draw_bubbles(anim: &AnimationState, mirrored: bool) {
             continue;
         }
         let (bx, by) = if bubble.over_mouse {
-            (mx - 8.0, my - 26.0 - ease_out_cubic(p) * 34.0)
+            (mx, my - 30.0 - ease_out_cubic(p) * 34.0)
         } else {
             let (kx, _) = keyboard_point(bubble.anchor_x, 0.2);
             (kx, KB_TOP_Y - 12.0 - ease_out_cubic(p) * 56.0)

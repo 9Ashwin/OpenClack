@@ -10,6 +10,7 @@ pub const TAG_TOGGLE_CLICK_THROUGH: isize = 1005;
 pub const TAG_RECENTER: isize = 1006;
 pub const TAG_COPY_DIAG: isize = 1007;
 pub const TAG_QUIT: isize = 1008;
+pub const TAG_OPEN_PERMISSIONS: isize = 1009;
 pub const TAG_BREED_BASE: isize = 2000;
 
 pub struct TrayMenu {
@@ -26,6 +27,7 @@ impl TrayMenu {
             delegate,
             &Settings::default(),
             &Catalog::load(&app_support_dir()),
+            false,
         );
         tray
     }
@@ -36,15 +38,22 @@ impl TrayMenu {
         delegate: &AppDelegate,
         settings: &Settings,
         catalog: &Catalog,
+        listener_connected: bool,
     ) {
         let cat = catalog.cat_by_id(&settings.breed);
         if let Some(button) = self.status_item.button(mtm) {
             let icon = render::build_tray_icon(cat, catalog);
             button.setImage(Some(&icon));
-            button.setToolTip(Some(ns_string!("OpenClack")));
+            button.setToolTip(Some(&NSString::from_str(if listener_connected {
+                "OpenClack"
+            } else if settings.use_english() {
+                "OpenClack — Input Monitoring permission needed"
+            } else {
+                "OpenClack — 需要开启「输入监控」权限"
+            })));
         }
 
-        let menu = build_app_menu(mtm, delegate, settings, catalog);
+        let menu = build_app_menu(mtm, delegate, settings, catalog, listener_connected);
         self.status_item.setMenu(Some(&menu));
     }
 }
@@ -55,10 +64,27 @@ pub unsafe fn build_app_menu(
     delegate: &AppDelegate,
     settings: &Settings,
     catalog: &Catalog,
+    listener_connected: bool,
 ) -> Retained<NSMenu> {
     let en = settings.use_english();
     let menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), ns_string!("OpenClack"));
     menu.setAutoenablesItems(false);
+
+    if !listener_connected {
+        add_item(
+            mtm,
+            &menu,
+            delegate,
+            if en {
+                "⚠️ Grant Input Monitoring Permission…"
+            } else {
+                "⚠️ 未授权「输入监控」，点此开启…"
+            },
+            TAG_OPEN_PERMISSIONS,
+            false,
+        );
+        menu.addItem(&NSMenuItem::separatorItem(mtm));
+    }
 
     add_item(
         mtm,

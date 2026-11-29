@@ -123,6 +123,16 @@ impl AppState {
         });
     }
 
+    pub unsafe fn rebuild_tray(&self, mtm: MainThreadMarker) {
+        self.tray.rebuild(
+            mtm,
+            &self.delegate,
+            &self.settings,
+            &self.catalog,
+            self.listener.is_some(),
+        );
+    }
+
     pub unsafe fn select_breed(&mut self, mtm: MainThreadMarker, breed_id: &str) {
         let cat = self.catalog.cat_by_id(breed_id).clone();
         let has_local_sprite = self.catalog.custom_image_path(&cat).is_some();
@@ -131,8 +141,7 @@ impl AppState {
             let target_id = cat.id.clone();
             self.settings.breed = target_id.clone();
             self.save_settings();
-            self.tray
-                .rebuild(mtm, &self.delegate, &self.settings, &self.catalog);
+            self.rebuild_tray(mtm);
             if let Some(win) = &self.settings_window {
                 win.sync_dynamic_state(&self.settings, &self.catalog, self.listener.is_some());
             }
@@ -155,8 +164,7 @@ impl AppState {
         self.settings.breed = breed_id.to_string();
         self.anim.request_breed_change(breed_id, animate);
         self.save_settings();
-        self.tray
-            .rebuild(mtm, &self.delegate, &self.settings, &self.catalog);
+        self.rebuild_tray(mtm);
         if let Some(win) = &self.settings_window {
             win.sync_dynamic_state(&self.settings, &self.catalog, self.listener.is_some());
         }
@@ -166,8 +174,7 @@ impl AppState {
     pub unsafe fn reload_catalog(&mut self, mtm: MainThreadMarker) {
         self.catalog = Catalog::load(&app_support_dir());
         self.audio.reload(&self.catalog);
-        self.tray
-            .rebuild(mtm, &self.delegate, &self.settings, &self.catalog);
+        self.rebuild_tray(mtm);
         if let Some(win) = &self.settings_window {
             win.sync_dynamic_state(&self.settings, &self.catalog, self.listener.is_some());
         }
@@ -301,22 +308,27 @@ impl AppState {
         let events = self.anim.tick(dt, self.settings.reduced_motion);
         if events.play_duel_sound && self.settings.duel_voice {
             if let Some(h) = &self.anim.handover {
+                let incoming_voice = self.catalog.cat_by_id(&h.incoming_breed).voice;
                 self.audio
-                    .play_duel(&self.settings.duel_tone, &h.incoming_breed);
+                    .play_duel(&self.settings.duel_tone, &h.incoming_breed, incoming_voice);
             }
         }
         if events.handover_finished {
-            self.tray
-                .rebuild(mtm, &self.delegate, &self.settings, &self.catalog);
+            self.rebuild_tray(mtm);
         }
 
         // Periodic 0.6s system checks: hot-recover input listener, secure input, fullscreen, auto-rotate, CLI imports
         if now.duration_since(self.last_slow_poll).as_secs_f64() >= 0.6 {
             self.last_slow_poll = now;
 
-            // Hot-recover global CGEventTap as soon as Input Monitoring is granted!
-            if self.listener.is_none() && platform::input_monitoring_granted() {
+            // Hot-recover global CGEventTap as soon as Input Monitoring or Accessibility is granted!
+            if self.listener.is_none()
+                && (platform::input_monitoring_granted() || platform::accessibility_granted())
+            {
                 self.listener = InputListener::start(self.tx.clone());
+                if self.listener.is_some() {
+                    self.rebuild_tray(mtm);
+                }
                 if let Some(win) = &self.settings_window {
                     win.sync_dynamic_state(&self.settings, &self.catalog, self.listener.is_some());
                 }
@@ -442,11 +454,14 @@ define_class!(
                     return;
                 }
                 match tag {
+                    menu::TAG_OPEN_PERMISSIONS => with_state(|s| {
+                        s.open_settings(mtm, Some(2));
+                    }),
                     menu::TAG_TOGGLE_SHOW => with_state(|s| {
                         s.settings.show_pet = !s.settings.show_pet;
                         s.save_settings();
                         s.pet.apply_window_flags(&s.settings, s.hidden_by_fullscreen);
-                        s.tray.rebuild(mtm, &s.delegate, &s.settings, &s.catalog);
+                        s.rebuild_tray(mtm);
                         if let Some(w) = &s.settings_window {
                             w.sync_dynamic_state(&s.settings, &s.catalog, s.listener.is_some());
                         }
@@ -457,7 +472,7 @@ define_class!(
                     menu::TAG_TOGGLE_PAUSE => with_state(|s| {
                         s.settings.paused = !s.settings.paused;
                         s.save_settings();
-                        s.tray.rebuild(mtm, &s.delegate, &s.settings, &s.catalog);
+                        s.rebuild_tray(mtm);
                         if let Some(w) = &s.settings_window {
                             w.sync_dynamic_state(&s.settings, &s.catalog, s.listener.is_some());
                         }
@@ -465,7 +480,7 @@ define_class!(
                     menu::TAG_TOGGLE_PRIVACY => with_state(|s| {
                         s.settings.privacy_mode = !s.settings.privacy_mode;
                         s.save_settings();
-                        s.tray.rebuild(mtm, &s.delegate, &s.settings, &s.catalog);
+                        s.rebuild_tray(mtm);
                         if let Some(w) = &s.settings_window {
                             w.sync_dynamic_state(&s.settings, &s.catalog, s.listener.is_some());
                         }
@@ -474,7 +489,7 @@ define_class!(
                         s.settings.click_through = !s.settings.click_through;
                         s.save_settings();
                         s.pet.apply_window_flags(&s.settings, s.hidden_by_fullscreen);
-                        s.tray.rebuild(mtm, &s.delegate, &s.settings, &s.catalog);
+                        s.rebuild_tray(mtm);
                         if let Some(w) = &s.settings_window {
                             w.sync_dynamic_state(&s.settings, &s.catalog, s.listener.is_some());
                         }
@@ -620,7 +635,7 @@ define_class!(
                                     _ => "auto".into(),
                                 };
                                 s.save_settings();
-                                s.tray.rebuild(mtm, &s.delegate, &s.settings, &s.catalog);
+                                s.rebuild_tray(mtm);
                                 rebuild_settings_for_lang =
                                     s.settings_window.as_ref().map(|w| w.active_tab);
                             }
@@ -629,7 +644,7 @@ define_class!(
                             s.settings.show_pet = switch_on();
                             s.save_settings();
                             s.pet.apply_window_flags(&s.settings, s.hidden_by_fullscreen);
-                            s.tray.rebuild(mtm, &s.delegate, &s.settings, &s.catalog);
+                            s.rebuild_tray(mtm);
                         }
                         settings::CTRL_HIDE_FULLSCREEN => {
                             s.settings.hide_in_fullscreen = switch_on();
@@ -651,7 +666,7 @@ define_class!(
                             s.settings.click_through = switch_on();
                             s.save_settings();
                             s.pet.apply_window_flags(&s.settings, s.hidden_by_fullscreen);
-                            s.tray.rebuild(mtm, &s.delegate, &s.settings, &s.catalog);
+                            s.rebuild_tray(mtm);
                         }
                         settings::CTRL_RECENTER => {
                             s.pet.recenter(mtm, &mut s.settings);
@@ -660,7 +675,7 @@ define_class!(
                         settings::CTRL_PAUSED => {
                             s.settings.paused = switch_on();
                             s.save_settings();
-                            s.tray.rebuild(mtm, &s.delegate, &s.settings, &s.catalog);
+                            s.rebuild_tray(mtm);
                             if let Some(w) = &s.settings_window {
                                 w.sync_dynamic_state(&s.settings, &s.catalog, s.listener.is_some());
                             }
@@ -776,7 +791,7 @@ define_class!(
                         settings::CTRL_PRIVACY_MODE => {
                             s.settings.privacy_mode = switch_on();
                             s.save_settings();
-                            s.tray.rebuild(mtm, &s.delegate, &s.settings, &s.catalog);
+                            s.rebuild_tray(mtm);
                         }
                         settings::CTRL_LAUNCH_LOGIN => {
                             let on = switch_on();
@@ -929,13 +944,16 @@ unsafe fn repair_input_monitoring(mtm: MainThreadMarker) {
     let dialog = NSAlert::new(mtm);
     dialog.setMessageText(ns_string!("修复输入监控授权"));
     dialog.setInformativeText(ns_string!(
-        "覆盖安装新版本后，若系统开关已开启但小猫无反应，可清理 OpenClack 旧授权记录并重新打开系统设置。只重置 OpenClack，不影响其他软件。"
+        "覆盖安装新版本后，若系统开关已开启但小猫无反应，可清理 OpenClack 旧授权记录并重新打开系统设置；重新勾选后若系统提示，重启一次 OpenClack 即可生效。只重置 OpenClack，不影响其他软件。"
     ));
     dialog.addButtonWithTitle(ns_string!("取消"));
     dialog.addButtonWithTitle(ns_string!("清理并重新授权"));
     if dialog.runModal() == NSAlertSecondButtonReturn {
         let _ = Command::new("/usr/bin/tccutil")
             .args(["reset", "ListenEvent", model::BUNDLE_ID])
+            .output();
+        let _ = Command::new("/usr/bin/tccutil")
+            .args(["reset", "Accessibility", model::BUNDLE_ID])
             .output();
         platform::request_input_monitoring();
     }
@@ -1064,11 +1082,11 @@ pub fn run_app(open_settings_on_start: bool) {
 
         let pet = PetWindow::new(mtm, &settings);
         let tray = TrayMenu::new(mtm, &delegate);
-        tray.rebuild(mtm, &delegate, &settings, &catalog);
 
         let (tx, rx) = mpsc::channel();
         let (download_tx, download_rx) = mpsc::channel();
         let listener = InputListener::start(tx.clone());
+        tray.rebuild(mtm, &delegate, &settings, &catalog, listener.is_some());
 
         let mut state = AppState {
             settings,

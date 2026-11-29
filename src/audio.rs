@@ -1,8 +1,10 @@
-//! Procedural 16-bit PCM WAV synthesis, macOS native system chimes, custom WAV loading, and low-latency NSSound playback.
-use crate::model::Catalog;
+//! Procedural 16-bit PCM WAV synthesis, embedded CC0 cat handover audio, macOS native chimes, and low-latency NSSound playback.
+use crate::model::{Catalog, VoiceKind};
 use std::{collections::HashMap, f64::consts::PI, fs, path::Path};
 
 const SAMPLE_RATE: u32 = 44_100;
+const CAT_BANTER_WAV: &[u8] = include_bytes!("../assets/cat-banter.wav");
+const CAT_MEOW_WAV: &[u8] = include_bytes!("../assets/cat-meow.wav");
 
 /// Encode mono f64 samples (-1.0..1.0) into a standard 16-bit PCM WAV buffer.
 pub fn encode_wav_mono(samples: &[f64]) -> Vec<u8> {
@@ -328,6 +330,8 @@ mod mac_player {
                     SoundPool::from_wav_variants(&load_wav_pool(path, 1))
                 } else {
                     match opt.id.as_str() {
+                        "cat-banter" => SoundPool::from_wav_variants(&[CAT_BANTER_WAV.to_vec()]),
+                        "cat-meow" => SoundPool::from_wav_variants(&[CAT_MEOW_WAV.to_vec()]),
                         "macos-glass" => SoundPool::from_system_sound("Glass").or_else(|| {
                             SoundPool::from_wav_variants(&[synthesize_handover_wav("soft-chime")])
                         }),
@@ -382,8 +386,9 @@ mod mac_player {
         }
 
         /// Play handover sound: per-character `sounds/voices/<incoming_id>.wav`, global `sounds/duel.wav`,
-        /// or the user-selected universal handover sound (`soft-chime`, `macos-glass`, `macos-hero`, `arcade-duel`).
-        pub fn play_duel(&mut self, tone_id: &str, incoming_id: &str) {
+        /// or the selected handover sound (`cat-banter`, `cat-meow`, `soft-chime`, `macos-glass`, etc.).
+        /// Non-cat companions automatically fall back to `soft-chime` when a cat-meow profile is selected.
+        pub fn play_duel(&mut self, tone_id: &str, incoming_id: &str, incoming_voice: VoiceKind) {
             if let Some(pool) = self.custom_voices.get_mut(incoming_id) {
                 pool.play(0.85);
                 return;
@@ -392,17 +397,24 @@ mod mac_player {
                 pool.play(0.85);
                 return;
             }
-            self.preview_duel(tone_id);
+            let effective_tone = if incoming_voice != VoiceKind::Cat
+                && matches!(tone_id, "cat-banter" | "cat-meow")
+            {
+                "soft-chime"
+            } else {
+                tone_id
+            };
+            self.preview_duel(effective_tone);
         }
 
         pub fn preview_duel(&mut self, tone_id: &str) {
             let key = if self.duel_tones.contains_key(tone_id) {
                 tone_id
             } else {
-                "soft-chime"
+                "cat-banter"
             };
             if let Some(pool) = self.duel_tones.get_mut(key) {
-                pool.play(0.80);
+                pool.play(0.82);
             }
         }
     }
@@ -435,6 +447,11 @@ mod tests {
             assert_eq!(&wav[0..4], b"RIFF");
             assert_eq!(&wav[8..12], b"WAVE");
             assert!(wav.len() > 2000, "mouse wav too short for {tone}");
+        }
+        for duel in [CAT_BANTER_WAV, CAT_MEOW_WAV] {
+            assert_eq!(&duel[0..4], b"RIFF");
+            assert_eq!(&duel[8..12], b"WAVE");
+            assert!(duel.len() > 20_000, "embedded cat wav too short");
         }
         for tone in ["soft-chime", "arcade-duel"] {
             let duel = synthesize_handover_wav(tone);

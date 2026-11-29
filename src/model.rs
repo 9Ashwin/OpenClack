@@ -375,8 +375,20 @@ pub fn builtin_mouse_tones() -> Vec<SoundOption> {
 pub fn builtin_duel_tones() -> Vec<SoundOption> {
     vec![
         SoundOption {
+            id: "cat-banter".into(),
+            label: "猫咪拌嘴 · 真实双喵（推荐）".into(),
+            label_en: "Cat Banter · Real Meow (Default)".into(),
+            custom_path: None,
+        },
+        SoundOption {
+            id: "cat-meow".into(),
+            label: "呆萌喵叫 · 轻快单声".into(),
+            label_en: "Cute Meow · Single".into(),
+            custom_path: None,
+        },
+        SoundOption {
             id: "soft-chime".into(),
-            label: "轻快风铃 · 通用（推荐）".into(),
+            label: "轻快风铃 · 全角色通用".into(),
             label_en: "Soft Chime · Universal".into(),
             custom_path: None,
         },
@@ -664,7 +676,7 @@ impl Default for Settings {
             keyboard_theme: KeyboardTheme::Auto,
             handover_animation: true,
             duel_voice: true,
-            duel_tone: "soft-chime".into(),
+            duel_tone: "cat-banter".into(),
             keyboard_sound: true,
             mouse_sound: true,
             keyboard_tone: "mx-clear".into(),

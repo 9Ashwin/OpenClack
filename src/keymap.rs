@@ -26,31 +26,29 @@ pub struct KeyDef {
 }
 
 impl KeyDef {
-    /// Visual horizontal span (0.0..15.0) when keyboard is rotated 180° to face the cat sitting behind it.
+    /// Visual horizontal span (0.0..15.0) in natural user-facing QWERTY perspective
+    /// (Esc/Q/A/Z on left, Backspace/Enter on right).
     pub fn visual_span(&self) -> (f64, f64) {
-        (
-            KEYBOARD_UNITS_W - (self.x + self.w),
-            KEYBOARD_UNITS_W - self.x,
-        )
+        (self.x, self.x + self.w)
     }
 
-    /// Visual row index from top (0 = spacebar row closest to cat, 4 = Esc/number row closest to viewer).
+    /// Visual row index from top (0 = Esc/number row, 4 = Spacebar row).
     pub fn visual_row(&self) -> u8 {
-        (KEYBOARD_ROWS as u8 - 1) - self.row
+        self.row
     }
 
-    /// Center X normalized in 0.0..1.0 on the 180°-rotated keyboard (viewer-left = 0.0, viewer-right = 1.0).
+    /// Center X normalized in 0.0..1.0 on the user-facing keyboard (left = 0.0, right = 1.0).
     pub fn norm_x(&self) -> f64 {
         let (x0, x1) = self.visual_span();
         (((x0 + x1) * 0.5) / KEYBOARD_UNITS_W).clamp(0.03, 0.97)
     }
 
-    /// Center Y normalized in 0.0..1.0 across the 5 visual rows (0 = spacebar near cat, 1 = number row front).
+    /// Center Y normalized in 0.0..1.0 across the 5 visual rows (0 = top number row, 1 = bottom spacebar).
     pub fn norm_y(&self) -> f64 {
         (self.visual_row() as f64 + 0.5) / KEYBOARD_ROWS as f64
     }
 
-    /// Viewer-side paw that presses this key: viewer-left paw (cat's right paw) hits visual x < 0.50.
+    /// Hand side that presses this key (left < 0.50, right >= 0.50).
     pub fn paw(&self) -> PawSide {
         if self.norm_x() < 0.50 {
             PawSide::Left
@@ -672,19 +670,18 @@ mod tests {
     fn common_keys_resolve_cleanly() {
         let space = lookup_key(49).unwrap();
         assert_eq!(space.bubble, "空格");
-        assert_eq!(space.visual_row(), 0, "spacebar must be closest to the cat");
+        assert_eq!(
+            space.visual_row(),
+            4,
+            "spacebar sits on bottom row facing user"
+        );
 
         let esc = lookup_key(53).unwrap();
-        assert_eq!(
-            esc.visual_row(),
-            4,
-            "Esc row must be at front edge away from cat"
-        );
-        assert!(esc.norm_x() > 0.9, "Esc sits on viewer-right (cat's left)");
+        assert_eq!(esc.visual_row(), 0, "Esc row sits on top row facing user");
+        assert!(esc.norm_x() < 0.1, "Esc sits on top-left");
 
-        // Cat sits behind keyboard facing viewer (180° rotated):
-        // 'A' is on cat's left hand = viewer-right paw; 'L' is on cat's right hand = viewer-left paw.
-        assert_eq!(lookup_key(0).unwrap().paw(), PawSide::Right);
-        assert_eq!(lookup_key(37).unwrap().paw(), PawSide::Left);
+        // Natural user-facing QWERTY perspective: 'A' is left hand, 'L' is right hand.
+        assert_eq!(lookup_key(0).unwrap().paw(), PawSide::Left);
+        assert_eq!(lookup_key(37).unwrap().paw(), PawSide::Right);
     }
 }

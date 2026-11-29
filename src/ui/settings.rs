@@ -1091,9 +1091,9 @@ unsafe fn build_companion_pane(
             "换班音效"
         },
         Some(if en {
-            "Universal chime & macOS native tones that fit every companion."
+            "Real CC0 cat banter for cats; auto-falls back to chimes for non-cat companions."
         } else {
-            "通用风铃和弦与 macOS 原生提示音，适配所有猫咪与非猫角色。"
+            "猫咪伙伴默认播放真实双喵拌嘴，导入非猫角色时自动切换为风铃提示音。"
         }),
         cy,
         card_w - 80.0,
@@ -2080,7 +2080,7 @@ unsafe fn build_preferences_pane(
     y += 24.0;
     let card_about = CardView::new(
         mtm,
-        NSRect::new(NSPoint::new(pad, y), NSSize::new(card_w, 168.0)),
+        NSRect::new(NSPoint::new(pad, y), NSSize::new(card_w, 206.0)),
     );
     pane.addSubview(&card_about);
 
@@ -2099,9 +2099,9 @@ unsafe fn build_preferences_pane(
         if en {
             "Pure Rust + native macOS AppKit desktop companion. Zero Electron, zero telemetry, MIT open source."
         } else {
-            "纯 Rust + 原生 AppKit 打造的轻量开源桌面伙伴。零 Electron 依赖，零数据上传，完全在本地运行。"
+            "纯 Rust + 原生 AppKit 打造的轻量开源桌面伙伴。零 Electron 依赖，零数据上传，MIT 协议开源。"
         },
-        NSRect::new(NSPoint::new(16.0, 44.0), NSSize::new(card_w - 32.0, 36.0)),
+        NSRect::new(NSPoint::new(16.0, 44.0), NSSize::new(card_w - 32.0, 34.0)),
         12.0,
         false,
         true,
@@ -2109,7 +2109,23 @@ unsafe fn build_preferences_pane(
     desc.setUsesSingleLineMode(false);
     desc.setLineBreakMode(NSLineBreakMode::ByWordWrapping);
 
-    add_divider(mtm, &card_about, 92.0, card_w);
+    let third_party = add_label(
+        mtm,
+        &card_about,
+        if en {
+            "Third-party assets: companion sprites are fetched on demand from codex-pets.net (copyright remains with their respective creators); cat handover audio uses CC0 recordings from Wikimedia Commons."
+        } else {
+            "第三方素材声明：预设及在线伙伴图集按需从 codex-pets.net 加载，版权归各原作者所有，本软件不内置分发；猫咪换班音频来自 Wikimedia Commons CC0 公共领域录音。"
+        },
+        NSRect::new(NSPoint::new(16.0, 82.0), NSSize::new(card_w - 32.0, 42.0)),
+        11.0,
+        false,
+        true,
+    );
+    third_party.setUsesSingleLineMode(false);
+    third_party.setLineBreakMode(NSLineBreakMode::ByWordWrapping);
+
+    add_divider(mtm, &card_about, 134.0, card_w);
 
     card_about.addSubview(&make_button(
         mtm,
@@ -2119,7 +2135,7 @@ unsafe fn build_preferences_pane(
         } else {
             "复制诊断信息"
         },
-        NSRect::new(NSPoint::new(16.0, 114.0), NSSize::new(136.0, 26.0)),
+        NSRect::new(NSPoint::new(16.0, 154.0), NSSize::new(136.0, 26.0)),
         CTRL_COPY_DIAG,
     ));
     card_about.addSubview(&make_button(
@@ -2130,7 +2146,7 @@ unsafe fn build_preferences_pane(
         } else {
             "GitHub 开源仓库 ↗"
         },
-        NSRect::new(NSPoint::new(162.0, 114.0), NSSize::new(152.0, 26.0)),
+        NSRect::new(NSPoint::new(162.0, 154.0), NSSize::new(152.0, 26.0)),
         CTRL_OPEN_REPO,
     ));
 

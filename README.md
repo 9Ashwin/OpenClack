@@ -60,7 +60,7 @@
 
 ### 4. 多声线换班配音 & 本地零延迟机械音效
 - **键盘与鼠标音效**：纯 Rust 合成多款机械轴体（MX Clear 段落轴、红轴、青轴、静电容）与鼠标微动（清脆、静音、机械），并支持放入自定义 `.wav` 音效包。
-- **智能多角色换班配音**：按角色类型自动匹配声线（猫咪对峙叫声、骑士/机甲盾牌号角、犬系双吠、非猫通用马林巴和弦），避免非猫角色误播猫叫；也支持按角色 ID 放置专属 `sounds/voices/<pet-id>.wav`。
+- **智能通用换班音效**：内置 4 款听感干净的通用换班音色（轻快风铃和弦、macOS 琉璃清音、macOS 跃动和弦、趣味街机对决），支持设置页即时试听，适配猫咪与非猫角色；也支持按角色 ID 放置专属 `sounds/voices/<pet-id>.wav`。
 
 ---
 
@@ -133,7 +133,12 @@ sh tools/install.sh
 
 ---
 
-## 致谢与许可
+## 第三方素材声明与致谢
 
-- 桌面伙伴图集格式兼容 [codex-pets.net](https://codex-pets.net/) 社区规范，预设写实猫咪由各原作者创作并按需从网站直接加载。
-- 本项目基于 [MIT License](./LICENSE) 开源。
+- **软件源码许可**：OpenClack 本体源代码基于 [MIT License](./LICENSE) 开源。
+- **第三方伙伴图集（codex-pets.net）**：
+  - 预设列表及在线导入功能引用的写实猫咪与社区角色序列帧来自第三方社区站点 **[codex-pets.net](https://codex-pets.net/)**，其版权与许可协议归**各素材原作者及 codex-pets.net** 所有。
+  - OpenClack 源代码仓库与发布安装包（`.app` / `.dmg`）**均不内置、不托管、不二次分发**任何第三方图集文件；图集仅在用户主动切换或导入时直接从源站按需下载至本机缓存目录（`~/Library/Application Support/OpenClack/cats/`）。
+  - README 中的演示截图与视频仅用于展示兼容效果，不构成对第三方角色素材的再授权；若您是素材作者并希望移除预设快捷入口，欢迎通过 GitHub Issue 联系，我们将第一时间处理。
+- **内置猫咪换班音频（CC0）**：
+  - 内置的真实猫咪换班音效（`assets/cat-banter.wav`、`assets/cat-meow.wav`）基于 Wikimedia Commons 上的 **CC0 1.0 公共领域**录音剪辑制作（`Meow of a Siamese cat - freemaster2.wav`、`Maullido de gata hembra joven.ogg`），键盘与鼠标机械微动音效由本地程序实时合成。
