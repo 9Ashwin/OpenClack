@@ -12,6 +12,14 @@ mod mac {
     }
 
     pub fn download_https(url: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
+        download_https_with_headers(url, max_bytes, &[])
+    }
+
+    pub fn download_https_with_headers(
+        url: &str,
+        max_bytes: usize,
+        headers: &[(&str, &str)],
+    ) -> Result<Vec<u8>, String> {
         let trimmed = url.trim();
         if !trimmed.starts_with("https://") {
             return Err("仅支持 https:// 开头的素材链接".into());
@@ -19,6 +27,18 @@ mod mac {
         unsafe {
             let nsurl = NSURL::URLWithString(&NSString::from_str(trimmed))
                 .ok_or_else(|| "素材链接格式无效".to_string())?;
+            let request = NSMutableURLRequest::requestWithURL(&nsurl);
+            let default_ua = format!("OpenClack/{} (macOS)", env!("CARGO_PKG_VERSION"));
+            request.setValue_forHTTPHeaderField(
+                Some(&NSString::from_str(&default_ua)),
+                &NSString::from_str("User-Agent"),
+            );
+            for (name, value) in headers {
+                request.setValue_forHTTPHeaderField(
+                    Some(&NSString::from_str(value)),
+                    &NSString::from_str(name),
+                );
+            }
             let config = NSURLSessionConfiguration::ephemeralSessionConfiguration();
             if let Some(proxy) = Retained::from_raw(CFNetworkCopySystemProxySettings()) {
                 config.setConnectionProxyDictionary(Some(&proxy));
@@ -63,7 +83,7 @@ mod mac {
                     let _ = tx.send(result);
                 },
             );
-            let task = session.downloadTaskWithURL_completionHandler(&nsurl, &completion);
+            let task = session.downloadTaskWithRequest_completionHandler(&request, &completion);
             task.resume();
             let res = rx
                 .recv_timeout(Duration::from_secs(92))
@@ -75,7 +95,7 @@ mod mac {
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::download_https;
+pub use mac::{download_https, download_https_with_headers};
 
 #[cfg(target_os = "windows")]
 mod win {
@@ -161,16 +181,21 @@ mod win {
         None
     }
 
+    #[allow(clippy::too_many_arguments)]
     unsafe fn attempt_download(
         host: &str,
         port: u16,
         full_path: &str,
         max_bytes: usize,
+        headers: &[(&str, &str)],
         access_type: WINHTTP_ACCESS_TYPE,
         proxy: Option<&str>,
         bypass: Option<&str>,
     ) -> Result<Vec<u8>, String> {
-        let ua = to_wide("OpenClack/0.2 (Windows)");
+        let ua = to_wide(&format!(
+            "OpenClack/{} (Windows)",
+            env!("CARGO_PKG_VERSION")
+        ));
         let proxy_w = proxy.map(to_wide);
         let bypass_w = bypass.map(to_wide);
         let session = WinHttpHandle(WinHttpOpen(
@@ -225,7 +250,19 @@ mod win {
             return Err("创建 HTTPS 请求失败".into());
         }
 
-        WinHttpSendRequest(request.0, None, None, 0, 0, 0)
+        let header_block = if headers.is_empty() {
+            None
+        } else {
+            let mut joined = String::new();
+            for (k, v) in headers {
+                joined.push_str(k);
+                joined.push_str(": ");
+                joined.push_str(v);
+                joined.push_str("\r\n");
+            }
+            Some(joined.encode_utf16().collect::<Vec<u16>>())
+        };
+        WinHttpSendRequest(request.0, header_block.as_deref(), None, 0, 0, 0)
             .map_err(|e| format!("发送请求失败：{e}"))?;
 
         WinHttpReceiveResponse(request.0, std::ptr::null_mut())
@@ -278,6 +315,14 @@ mod win {
     }
 
     pub fn download_https(url: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
+        download_https_with_headers(url, max_bytes, &[])
+    }
+
+    pub fn download_https_with_headers(
+        url: &str,
+        max_bytes: usize,
+        headers: &[(&str, &str)],
+    ) -> Result<Vec<u8>, String> {
         let trimmed = url.trim();
         if !trimmed.starts_with("https://") {
             return Err("仅支持 https:// 开头的素材链接".into());
@@ -322,6 +367,7 @@ mod win {
                     port,
                     &full_path,
                     max_bytes,
+                    headers,
                     WINHTTP_ACCESS_TYPE_NAMED_PROXY,
                     Some(&proxy),
                     bypass.as_deref(),
@@ -335,6 +381,7 @@ mod win {
                 port,
                 &full_path,
                 max_bytes,
+                headers,
                 WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                 None,
                 None,
@@ -347,6 +394,7 @@ mod win {
                 port,
                 &full_path,
                 max_bytes,
+                headers,
                 WINHTTP_ACCESS_TYPE_NO_PROXY,
                 None,
                 None,
@@ -356,4 +404,4 @@ mod win {
 }
 
 #[cfg(target_os = "windows")]
-pub use win::download_https;
+pub use win::{download_https, download_https_with_headers};

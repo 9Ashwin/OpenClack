@@ -53,31 +53,54 @@ function Install-OpenClack {
     }
 
     Write-Info "Checking latest release from GitHub..."
-    $release = Invoke-RestMethod -Uri $apiUrl -Headers $headers -TimeoutSec 30
-    if (-not $release -or -not $release.tag_name) {
-        throw "Failed to fetch release metadata from $apiUrl"
+    $tagName = $null
+    $assetName = "OpenClack-Windows-x64.exe"
+    $downloadUrl = $null
+    $expectedSha256 = $null
+
+    try {
+        $release = Invoke-RestMethod -Uri $apiUrl -Headers $headers -TimeoutSec 30
+        if ($release -and $release.tag_name) {
+            $tagName = [string]$release.tag_name
+            $asset = $release.assets | Where-Object { $_.name -ieq "OpenClack-Windows-x64.exe" } | Select-Object -First 1
+            if (-not $asset) {
+                $asset = $release.assets | Where-Object { $_.name -ilike "*.exe" } | Select-Object -First 1
+            }
+            if ($asset -and $asset.browser_download_url) {
+                $assetName = [string]$asset.name
+                $downloadUrl = [string]$asset.browser_download_url
+                if ($asset.PSObject.Properties.Name -contains "digest" -and $asset.digest) {
+                    $digestStr = [string]$asset.digest
+                    if ($digestStr -match "^sha256:([0-9a-fA-F]{64})$") {
+                        $expectedSha256 = $Matches[1].ToLowerInvariant()
+                    }
+                }
+            }
+        }
+    } catch {
+        Write-Warn "GitHub REST API unavailable ($($_.Exception.Message)); falling back to GitHub Releases web endpoint..."
     }
 
-    $tagName = [string]$release.tag_name
-    $asset = $release.assets | Where-Object { $_.name -ieq "OpenClack-Windows-x64.exe" } | Select-Object -First 1
-    if (-not $asset) {
-        $asset = $release.assets | Where-Object { $_.name -ilike "*.exe" } | Select-Object -First 1
-    }
-    if (-not $asset -or -not $asset.browser_download_url) {
-        throw "No Windows .exe asset found in release $tagName."
+    if (-not $downloadUrl) {
+        if ($env:OPENCLACK_VERSION) {
+            $tagName = $env:OPENCLACK_VERSION.Trim()
+            if (-not $tagName.StartsWith("v")) { $tagName = "v$tagName" }
+        } else {
+            $webHeaders = @{
+                "User-Agent" = "OpenClack-Installer"
+                "Accept"     = "application/json"
+            }
+            $webRelease = Invoke-RestMethod -Uri "https://github.com/$repo/releases/latest" -Headers $webHeaders -TimeoutSec 30
+            if (-not $webRelease -or -not $webRelease.tag_name) {
+                throw "Failed to determine latest OpenClack release version."
+            }
+            $tagName = [string]$webRelease.tag_name
+        }
+        $downloadUrl = "https://github.com/$repo/releases/download/$tagName/$assetName"
     }
 
-    $downloadUrl = [string]$asset.browser_download_url
     if (-not ($downloadUrl.StartsWith("https://github.com/$repo/releases/") -or $downloadUrl.StartsWith("https://objects.githubusercontent.com/"))) {
         throw "Refusing untrusted download URL: $downloadUrl"
-    }
-
-    $expectedSha256 = $null
-    if ($asset.PSObject.Properties.Name -contains "digest" -and $asset.digest) {
-        $digestStr = [string]$asset.digest
-        if ($digestStr -match "^sha256:([0-9a-fA-F]{64})$") {
-            $expectedSha256 = $Matches[1].ToLowerInvariant()
-        }
     }
 
     $installDir = if ($env:OPENCLACK_INSTALL_DIR) {
@@ -90,7 +113,7 @@ function Install-OpenClack {
     $targetExe = Join-Path $installDir "OpenClack.exe"
     $tempExe = Join-Path $installDir "OpenClack.exe.download"
 
-    Write-Info "Downloading OpenClack $tagName ($($asset.name))..."
+    Write-Info "Downloading OpenClack $tagName ($assetName)..."
     $prevProgress = $ProgressPreference
     $ProgressPreference = "SilentlyContinue"
     try {

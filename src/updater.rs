@@ -2,9 +2,10 @@
 //! Queries GitHub Releases API using `crate::network::download_https`, verifies downloaded
 //! packages, atomically replaces the installed app/exe, and relaunches cleanly.
 
-use crate::network::download_https;
+use crate::network::{download_https, download_https_with_headers};
 use serde::Deserialize;
 
+const LATEST_RELEASE_WEB: &str = "https://github.com/9Ashwin/OpenClack/releases/latest";
 const LATEST_RELEASE_API: &str = "https://api.github.com/repos/9Ashwin/OpenClack/releases/latest";
 const MAX_RELEASE_BYTES: usize = 64 * 1024 * 1024;
 
@@ -101,6 +102,11 @@ impl UpdateStatus {
 }
 
 #[derive(Debug, Deserialize)]
+struct GithubWebRelease {
+    tag_name: String,
+}
+
+#[derive(Debug, Deserialize)]
 struct GithubRelease {
     tag_name: String,
     html_url: String,
@@ -116,6 +122,17 @@ struct GithubRelease {
 struct GithubAsset {
     name: String,
     browser_download_url: String,
+}
+
+fn default_platform_asset_name() -> &'static str {
+    #[cfg(target_os = "macos")]
+    {
+        "OpenClack-macOS-Universal.dmg"
+    }
+    #[cfg(target_os = "windows")]
+    {
+        "OpenClack-Windows-x64.exe"
+    }
 }
 
 pub fn parse_semver(raw: &str) -> Option<(u32, u32, u32)> {
@@ -165,11 +182,42 @@ fn is_trusted_release_url(url: &str) -> bool {
         || url.starts_with("https://objects.githubusercontent.com/")
 }
 
-/// Query GitHub Releases for the latest stable version.
-/// Returns `Ok(Some(ReleaseInfo))` if a newer version with a matching platform asset is available,
-/// or `Ok(None)` if already up to date.
-pub fn check_latest_release() -> Result<Option<ReleaseInfo>, String> {
-    let raw = download_https(LATEST_RELEASE_API, 512 * 1024)?;
+fn check_via_web_json() -> Result<Option<ReleaseInfo>, String> {
+    let raw = download_https_with_headers(
+        LATEST_RELEASE_WEB,
+        256 * 1024,
+        &[("Accept", "application/json")],
+    )?;
+    let release: GithubWebRelease =
+        serde_json::from_slice(&raw).map_err(|e| format!("解析版本信息失败：{e}"))?;
+    let current = env!("CARGO_PKG_VERSION");
+    if !is_newer_version(&release.tag_name, current) {
+        return Ok(None);
+    }
+    let tag = release.tag_name.trim().to_string();
+    let version = tag.trim_start_matches(['v', 'V']).to_string();
+    let asset_name = default_platform_asset_name().to_string();
+    let asset_url =
+        format!("https://github.com/9Ashwin/OpenClack/releases/download/{tag}/{asset_name}");
+    if !is_trusted_release_url(&asset_url) {
+        return Err("更新下载地址未通过安全校验".into());
+    }
+    let html_url = format!("https://github.com/9Ashwin/OpenClack/releases/tag/{tag}");
+    Ok(Some(ReleaseInfo {
+        version,
+        tag,
+        asset_name,
+        asset_url,
+        html_url,
+    }))
+}
+
+fn check_via_api_json() -> Result<Option<ReleaseInfo>, String> {
+    let raw = download_https_with_headers(
+        LATEST_RELEASE_API,
+        512 * 1024,
+        &[("Accept", "application/vnd.github+json")],
+    )?;
     let release: GithubRelease =
         serde_json::from_slice(&raw).map_err(|e| format!("解析版本信息失败：{e}"))?;
     if release.draft || release.prerelease {
@@ -196,6 +244,16 @@ pub fn check_latest_release() -> Result<Option<ReleaseInfo>, String> {
         asset_url: asset.browser_download_url.clone(),
         html_url: release.html_url,
     }))
+}
+
+/// Query GitHub Releases for the latest stable version.
+/// Prefers `github.com/.../releases/latest` with `Accept: application/json` (immune to the 60 req/hr
+/// unauthenticated REST API rate limit on shared proxy IPs) and falls back to `api.github.com`.
+pub fn check_latest_release() -> Result<Option<ReleaseInfo>, String> {
+    match check_via_web_json() {
+        Ok(res) => Ok(res),
+        Err(web_err) => check_via_api_json().or(Err(web_err)),
+    }
 }
 
 /// Download the platform installer, verify its integrity, and spawn a detached self-replace +
