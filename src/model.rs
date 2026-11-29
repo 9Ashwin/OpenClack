@@ -188,7 +188,7 @@ impl CatTheme {
                 points: Rgb::from_hex(0x6E8F64),
                 eye: Rgb::from_hex(0xA6D86E),
                 outline: Rgb::from_hex(0x232428),
-                custom_image: None,
+                custom_image: Some("kesha-gray-tuxedo.webp".into()),
                 sprite_layout: SpriteLayout::CodexV2,
                 voice: VoiceKind::Cat,
                 author: "denisshulgin".into(),
@@ -203,7 +203,7 @@ impl CatTheme {
                 points: Rgb::from_hex(0xE8AF4A),
                 eye: Rgb::from_hex(0xF3D250),
                 outline: Rgb::from_hex(0x0B0C0F),
-                custom_image: None,
+                custom_image: Some("xiaohei-cat.webp".into()),
                 sprite_layout: SpriteLayout::CodexV2,
                 voice: VoiceKind::Cat,
                 author: "showfom".into(),
@@ -218,7 +218,7 @@ impl CatTheme {
                 points: Rgb::from_hex(0xC07D39),
                 eye: Rgb::from_hex(0x69B878),
                 outline: Rgb::from_hex(0x52361D),
-                custom_image: None,
+                custom_image: Some("lili-golden-kitten.webp".into()),
                 sprite_layout: SpriteLayout::CodexV2,
                 voice: VoiceKind::Cat,
                 author: "onemorebrick".into(),
@@ -233,7 +233,7 @@ impl CatTheme {
                 points: Rgb::from_hex(0xB57B48),
                 eye: Rgb::from_hex(0xE5B54D),
                 outline: Rgb::from_hex(0x36281D),
-                custom_image: None,
+                custom_image: Some("lihua-cat.webp".into()),
                 sprite_layout: SpriteLayout::CodexV2,
                 voice: VoiceKind::Cat,
                 author: "ooooo".into(),
@@ -248,7 +248,7 @@ impl CatTheme {
                 points: Rgb::from_hex(0x4A98E8),
                 eye: Rgb::from_hex(0x3BA6F7),
                 outline: Rgb::from_hex(0x5B4A3F),
-                custom_image: None,
+                custom_image: Some("kiki-ragdoll.webp".into()),
                 sprite_layout: SpriteLayout::CodexV2,
                 voice: VoiceKind::Cat,
                 author: "kiki".into(),
@@ -263,7 +263,7 @@ impl CatTheme {
                 points: Rgb::from_hex(0xC96E2D),
                 eye: Rgb::from_hex(0xE8B43C),
                 outline: Rgb::from_hex(0x4F2F18),
-                custom_image: None,
+                custom_image: Some("orange-tabby-cat.webp".into()),
                 sprite_layout: SpriteLayout::CodexV1,
                 voice: VoiceKind::Cat,
                 author: "monjjjjj".into(),
@@ -278,7 +278,7 @@ impl CatTheme {
                 points: Rgb::from_hex(0xD97D36),
                 eye: Rgb::from_hex(0x88B852),
                 outline: Rgb::from_hex(0x332A24),
-                custom_image: None,
+                custom_image: Some("huajuan-calico.webp".into()),
                 sprite_layout: SpriteLayout::CodexV2,
                 voice: VoiceKind::Cat,
                 author: "AllenW".into(),
@@ -293,7 +293,7 @@ impl CatTheme {
                 points: Rgb::from_hex(0x5BB996),
                 eye: Rgb::from_hex(0x63D1A8),
                 outline: Rgb::from_hex(0x4D5461),
-                custom_image: None,
+                custom_image: Some("marshmallow-cat.webp".into()),
                 sprite_layout: SpriteLayout::CodexV1,
                 voice: VoiceKind::Cat,
                 author: "zykyaka".into(),
@@ -811,12 +811,57 @@ pub fn settings_path() -> PathBuf {
     app_support_dir().join("settings.json")
 }
 
+const BUNDLED_CAT_WEBPS: &[(&str, &[u8])] = &[
+    (
+        "kesha-gray-tuxedo.webp",
+        include_bytes!("../assets/cats/kesha-gray-tuxedo.webp"),
+    ),
+    (
+        "xiaohei-cat.webp",
+        include_bytes!("../assets/cats/xiaohei-cat.webp"),
+    ),
+    (
+        "lili-golden-kitten.webp",
+        include_bytes!("../assets/cats/lili-golden-kitten.webp"),
+    ),
+    (
+        "lihua-cat.webp",
+        include_bytes!("../assets/cats/lihua-cat.webp"),
+    ),
+    (
+        "kiki-ragdoll.webp",
+        include_bytes!("../assets/cats/kiki-ragdoll.webp"),
+    ),
+    (
+        "orange-tabby-cat.webp",
+        include_bytes!("../assets/cats/orange-tabby-cat.webp"),
+    ),
+    (
+        "huajuan-calico.webp",
+        include_bytes!("../assets/cats/huajuan-calico.webp"),
+    ),
+    (
+        "marshmallow-cat.webp",
+        include_bytes!("../assets/cats/marshmallow-cat.webp"),
+    ),
+];
+
 pub fn ensure_extension_dirs(base: &Path) {
-    let _ = fs::create_dir_all(base.join("cats"));
+    let cats_dir = base.join("cats");
+    let _ = fs::create_dir_all(&cats_dir);
     let _ = fs::create_dir_all(base.join("sounds").join("keyboard"));
     let _ = fs::create_dir_all(base.join("sounds").join("mouse"));
     let _ = fs::create_dir_all(base.join("sounds").join("voices"));
     let _ = fs::create_dir_all(base.join("import-requests"));
+
+    // Unpack all 8 built-in realistic cat spritesheets once so both macOS and Windows work
+    // instantaneously offline without needing proxy access to codex-pets.net.
+    for &(filename, bytes) in BUNDLED_CAT_WEBPS {
+        let dst = cats_dir.join(filename);
+        if !dst.is_file() {
+            let _ = fs::write(dst, bytes);
+        }
+    }
 }
 
 #[derive(Debug, Clone)]

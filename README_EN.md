@@ -30,9 +30,9 @@
 
 ## Highlights
 
-### 1. Curated Realistic Cats & Codex Pets Ecosystem
-- Ships with 8 curated realistic cat presets fetched on-demand from [codex-pets.net](https://codex-pets.net/): **Fluffy Gray Tuxedo, Black Cat, Golden Shaded, Dragon Li Tabby, Ragdoll, Orange Tabby, Calico, and Silver Chinchilla**.
-- Full support for **Codex Pets V1 / V2 spritesheets** (including smooth V2 16-direction cursor tracking), static transparent images, and local ZIP/folder imports via URL, pet ID, or `npx` command.
+### 1. 8 Built-in Realistic Cats (Offline Ready) & Codex Pets Ecosystem
+- Bundles 8 curated realistic cats (artwork from [codex-pets.net](https://codex-pets.net/) creators): **Fluffy Gray Tuxedo, Black Cat, Golden Shaded, Dragon Li Tabby, Ragdoll, Orange Tabby, Calico, and Silver Chinchilla** — **works instantaneously offline out-of-the-box with zero download or proxy required**.
+- Also supports importing extra **Codex Pets V1 / V2 spritesheets** (including smooth V2 16-direction cursor tracking), static transparent images, and local ZIP/folder imports.
 
 | Realistic Gray Tuxedo · Live Typing & Bubbles | Quick Shift Handover · Paw-Wave Greeting (Interruptible) |
 | :---: | :---: |
@@ -147,6 +147,5 @@ Import via Settings → Local File…, or CLI:
 - **Inspiration**: The desktop keyboard & mouse companion concept is inspired by **[Chingyim/Clack-Clack](https://github.com/Chingyim/Clack-Clack)** — thanks to the original author for the delightful idea. OpenClack is an independent clean-room MIT-licensed implementation built from scratch in pure Rust (native macOS AppKit & native Windows Win32/Direct2D).
 - **Source Code License**: OpenClack's source code is open source under the [MIT License](./LICENSE).
 - **Third-Party Companion Spritesheets (codex-pets.net)**:
-  - The curated companion presets and online URL importer reference community spritesheets hosted on **[codex-pets.net](https://codex-pets.net/)**. Copyright and licensing for all companion artwork remain with their **respective creators and codex-pets.net**.
-  - OpenClack **does not bundle, host, or redistribute** third-party spritesheet files in this repository or in release binaries (`.app` / `.dmg` / `.exe`). Spritesheets are fetched directly from the upstream source on demand into the user's local cache.
-  - Preview screenshots and GIFs are shown solely to demonstrate compatibility. If you are a creator and would like your preset reference removed, please open a GitHub Issue and we will remove it promptly.
+  - The 8 bundled realistic cats and online URL importer originate from community artwork on **[codex-pets.net](https://codex-pets.net/)**. Copyright and licensing for all companion artwork remain with their **respective creators and codex-pets.net**.
+  - If you are a creator and would like your artwork removed from the bundled presets, please open a GitHub Issue and we will remove it promptly.

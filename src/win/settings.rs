@@ -1247,9 +1247,9 @@ impl SettingsWindow {
         }
         self.draw_text(
             if en {
-                "First click downloads & caches automatically from codex-pets.net"
+                "All 8 realistic cats are built-in offline ready (no proxy required)"
             } else {
-                "首次点击自动从 codex-pets.net 下载并缓存"
+                "已内置全部 8 款写实猫咪，离线开箱即用，无需联网代理"
             },
             rcx + 18.0,
             244.0,

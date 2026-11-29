@@ -97,6 +97,7 @@ jobs:
           | **Windows 10 / 11（64 位，ZIP 压缩包）** | **`OpenClack-Windows-x64.zip`** | 内含同一个 `OpenClack-Windows-x64.exe` 与 `LICENSE`，适合浏览器直接下载 `.exe` 被拦截时使用 |
 
           ## 本次更新亮点
+          - **内置全部 8 款写实猫咪（离线开箱即用）**：灰白长毛猫、黑猫小黑、金渐层、中华狸花猫、海双布偶猫、大橘猫、三花猫、银渐层全部直接内置，无需代理或等待下载即可秒切；同时保留 `codex-pets.net` 在线与本地导入。
           - **正式支持 Windows 10/11 原生版**：纯 Rust + Win32 + Direct2D + DirectWrite + WinMM + Raw Input（零 Electron / 零 WebView），配套现代 Fluent 卡片式 4 页设置界面（含实时猫咪预览、胶囊开关、自定义滑块与系统托盘菜单）。
           - **正式支持 macOS Universal 通用版**：单个 `.dmg` 原生同时支持 Apple Silicon（`arm64`）与 Intel Mac（`x86_64`）。
           - **更自然克制的动作手感**：
