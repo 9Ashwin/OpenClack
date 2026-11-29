@@ -24,7 +24,7 @@
   <sub>▲ <strong>实机引擎渲染演示</strong>：写实猫咪打字与按键气泡 · 16 方向视线跟随与鼠标左右键反馈 · 双角色换班对峙与键盘配色渐变 · 客制化 RGB 键盘（<a href="https://github.com/9Ashwin/OpenClack/releases/latest/download/OpenClack-demo.mp4">观看 1080p 有声完整版 MP4</a>）</sub>
 </p>
 
-> **为什么做 OpenClack？** — 用零 Electron、零 WebView 的原生 Rust + AppKit 架构，把可爱与克制做到一起：敲键盘时它陪你一起打字、移动鼠标时它用 16 方向视线跟随、切换伙伴时上演趣味换班对峙；当你停下手阅读思考时，它安安静静不乱晃，几乎零 CPU 占用。
+> **为什么做 OpenClack？** — 用零 Electron、零 WebView 的原生 Rust + AppKit 架构，把可爱与克制做到一起：默认**人的视角**（正放键盘 + 右手鼠标，亦可在设置中一键翻转至伙伴视角），敲键盘时它在桌后陪你同步、移动鼠标时用 16 方向视线跟随、切换伙伴时轻快退场并探头挥爪打招呼；当你停下手阅读思考时，它安安静静不乱晃，几乎零 CPU 占用。
 
 ---
 
@@ -34,9 +34,9 @@
 - 内置 8 款精选写实猫咪模板（来自 [codex-pets.net](https://codex-pets.net/)）：**灰白长毛猫、黑猫小黑、金渐层、中华狸花猫、海双布偶猫、大橘猫、三花猫、银渐层**，首次点击自动后台下载并缓存到本机。
 - 完整支持 **Codex Pets V1 / V2 多帧图集**（含 V2 16 方向平滑视线追踪）、静态透明图与本地 ZIP/文件夹导入；只需粘贴宠物链接、ID 或 `npx` 命令即可一键切换。
 
-| 写实灰白长毛猫 · 实时敲击与气泡 | 双角色换班对峙动画（支持任意角色组合） |
+| 写实灰白长毛猫 · 实时敲击与气泡 | 轻快换班接力 · 探头挥爪打招呼（随时敲键可打断） |
 | :---: | :---: |
-| <img src="./docs/images/01-kesha-typing.png" alt="灰白长毛猫打字同步" width="100%" /> | <img src="./docs/images/04-handover-duel.png" alt="双猫换班对峙动画" width="100%" /> |
+| <img src="./docs/images/01-kesha-typing.png" alt="灰白长毛猫打字同步" width="100%" /> | <img src="./docs/images/04-handover-duel.png" alt="黑猫小黑探头挥爪接班" width="100%" /> |
 
 ### 2. 鼠标左右键精准高亮 & 键盘自适配配色
 - 精准区分**鼠标左键、右键、中键**（同时兼容 Mac 触摸板双指右键与 `Control + 单击`），点击时对应按键干净亮起并弹出浮动提示。
@@ -58,9 +58,9 @@
 | :---: | :---: |
 | <img src="./docs/images/settings-companion.png" alt="伙伴与外观设置" width="100%" /> | <img src="./docs/images/settings-input.png" alt="键鼠与音效设置" width="100%" /> |
 
-### 4. 多声线换班配音 & 本地零延迟机械音效
+### 4. 真实猫咪换班音效 & 本地零延迟机械音效
 - **键盘与鼠标音效**：纯 Rust 合成多款机械轴体（MX Clear 段落轴、红轴、青轴、静电容）与鼠标微动（清脆、静音、机械），并支持放入自定义 `.wav` 音效包。
-- **智能通用换班音效**：内置 4 款听感干净的通用换班音色（轻快风铃和弦、macOS 琉璃清音、macOS 跃动和弦、趣味街机对决），支持设置页即时试听，适配猫咪与非猫角色；也支持按角色 ID 放置专属 `sounds/voices/<pet-id>.wav`。
+- **趣味猫咪换班音效**：猫咪伙伴默认播放基于 CC0 真实猫咪录音剪辑的「猫咪拌嘴 · 真实双喵」与「呆萌喵叫」（导入非猫角色时自动平滑回退为轻快风铃），同时内置 macOS 琉璃清音、跃动和弦与街机对决并支持即时试听，也支持按角色 ID 放置专属 `sounds/voices/<pet-id>.wav`。
 
 ---
 
@@ -133,8 +133,9 @@ sh tools/install.sh
 
 ---
 
-## 第三方素材声明与致谢
+## 灵感来源、第三方素材声明与致谢
 
+- **创意灵感**：桌面键鼠陪伴交互的创意灵感来源于 **Clack**；OpenClack 是基于纯 Rust + 原生 AppKit 从零独立实现的 MIT 开源项目。
 - **软件源码许可**：OpenClack 本体源代码基于 [MIT License](./LICENSE) 开源。
 - **第三方伙伴图集（codex-pets.net）**：
   - 预设列表及在线导入功能引用的写实猫咪与社区角色序列帧来自第三方社区站点 **[codex-pets.net](https://codex-pets.net/)**，其版权与许可协议归**各素材原作者及 codex-pets.net** 所有。

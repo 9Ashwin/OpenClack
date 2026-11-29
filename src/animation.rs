@@ -2,12 +2,11 @@
 use crate::keymap::{extra_key_label, lookup_key, PawSide};
 use std::collections::HashMap;
 
-pub const HANDOVER_APPROACH_SECS: f64 = 1.15;
-pub const HANDOVER_DUEL_SECS: f64 = 3.00;
-pub const HANDOVER_RETREAT_SECS: f64 = 1.15;
-pub const HANDOVER_SETTLE_SECS: f64 = 0.85;
+pub const HANDOVER_RETIRE_SECS: f64 = 0.45;
+pub const HANDOVER_EMERGE_SECS: f64 = 0.42;
+pub const HANDOVER_GREET_SECS: f64 = 0.58;
 pub const HANDOVER_TOTAL_SECS: f64 =
-    HANDOVER_APPROACH_SECS + HANDOVER_DUEL_SECS + HANDOVER_RETREAT_SECS + HANDOVER_SETTLE_SECS;
+    HANDOVER_RETIRE_SECS + HANDOVER_EMERGE_SECS + HANDOVER_GREET_SECS;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MouseButton {
@@ -67,10 +66,12 @@ pub struct PawStrike {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HandoverPhase {
-    Approach,
-    Duel,
-    Retreat,
-    Settle,
+    /// Outgoing companion curls/ducks smoothly behind the desk to rest.
+    Retire,
+    /// Incoming companion rises smoothly from behind the keyboard.
+    Emerge,
+    /// Incoming companion waves a paw hello ("喵~" / "Hi!") and settles on duty.
+    Greet,
 }
 
 #[derive(Debug, Clone)]
@@ -84,28 +85,22 @@ pub struct HandoverState {
 impl HandoverState {
     pub fn phase(&self) -> (HandoverPhase, f64) {
         let t = self.elapsed;
-        if t < HANDOVER_APPROACH_SECS {
+        if t < HANDOVER_RETIRE_SECS {
             (
-                HandoverPhase::Approach,
-                (t / HANDOVER_APPROACH_SECS).clamp(0.0, 1.0),
+                HandoverPhase::Retire,
+                (t / HANDOVER_RETIRE_SECS).clamp(0.0, 1.0),
             )
-        } else if t < HANDOVER_APPROACH_SECS + HANDOVER_DUEL_SECS {
-            let local = t - HANDOVER_APPROACH_SECS;
+        } else if t < HANDOVER_RETIRE_SECS + HANDOVER_EMERGE_SECS {
+            let local = t - HANDOVER_RETIRE_SECS;
             (
-                HandoverPhase::Duel,
-                (local / HANDOVER_DUEL_SECS).clamp(0.0, 1.0),
-            )
-        } else if t < HANDOVER_APPROACH_SECS + HANDOVER_DUEL_SECS + HANDOVER_RETREAT_SECS {
-            let local = t - HANDOVER_APPROACH_SECS - HANDOVER_DUEL_SECS;
-            (
-                HandoverPhase::Retreat,
-                (local / HANDOVER_RETREAT_SECS).clamp(0.0, 1.0),
+                HandoverPhase::Emerge,
+                (local / HANDOVER_EMERGE_SECS).clamp(0.0, 1.0),
             )
         } else {
-            let local = t - HANDOVER_APPROACH_SECS - HANDOVER_DUEL_SECS - HANDOVER_RETREAT_SECS;
+            let local = t - HANDOVER_RETIRE_SECS - HANDOVER_EMERGE_SECS;
             (
-                HandoverPhase::Settle,
-                (local / HANDOVER_SETTLE_SECS).clamp(0.0, 1.0),
+                HandoverPhase::Greet,
+                (local / HANDOVER_GREET_SECS).clamp(0.0, 1.0),
             )
         }
     }
@@ -256,8 +251,9 @@ impl AnimationState {
     }
 
     pub fn on_key_down(&mut self, keycode: u16, privacy_mode: bool, show_bubbles: bool) {
-        if self.handover.is_some() {
-            return;
+        // Typing seamlessly finishes any in-progress handover so the keyboard never feels blocked.
+        if let Some(h) = self.handover.take() {
+            self.active_breed = h.incoming_breed;
         }
         // Typing pulls the cat back from mouse to keyboard immediately.
         self.mouse_idle_timer = 5.0;
@@ -410,11 +406,10 @@ impl AnimationState {
             0.0
         };
 
-        // Handover duel progression
+        // Handover progression (~1.45s native duck-out & paw-wave greeting)
         if let Some(handover) = self.handover.as_mut() {
             handover.elapsed += dt;
-            let (phase, _) = handover.phase();
-            if phase == HandoverPhase::Duel && !handover.duel_sound_fired {
+            if handover.elapsed >= 0.28 && !handover.duel_sound_fired {
                 handover.duel_sound_fired = true;
                 events.play_duel_sound = true;
             }
@@ -560,10 +555,9 @@ mod tests {
         assert_eq!(
             saw_phases,
             vec![
-                HandoverPhase::Approach,
-                HandoverPhase::Duel,
-                HandoverPhase::Retreat,
-                HandoverPhase::Settle
+                HandoverPhase::Retire,
+                HandoverPhase::Emerge,
+                HandoverPhase::Greet,
             ]
         );
     }

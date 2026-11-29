@@ -607,7 +607,7 @@ define_class!(
                             }
                         }
                         settings::CTRL_MIRROR => {
-                            s.settings.mirror_horizontal = switch_on();
+                            s.settings.cat_perspective = switch_on();
                             s.save_settings();
                             s.pet.request_redraw();
                         }
@@ -1234,10 +1234,10 @@ pub fn render_preview_suite(dir: &std::path::Path) -> Result<(), String> {
             bg,
         )?;
 
-        // 4. Realistic Two-Cat Handover Duel (Kesha vs Xiaohei)!
+        // 4. Smooth Duck-Out & Paw-Wave Handover Greeting (Kesha -> Xiaohei)!
         let mut a4 = AnimationState::new("kesha-gray-tuxedo");
         a4.request_breed_change("xiaohei-cat", true);
-        for _ in 0..115 {
+        for _ in 0..68 {
             a4.tick(1.0 / 60.0, false);
         }
         render::render_scene_to_png(
@@ -1348,7 +1348,7 @@ pub fn render_demo_assets(dir: &std::path::Path) -> Result<(), String> {
         .map(|v| crate::audio::synthesize_keyboard_wav("mx-clear", v))
         .collect();
     let mouse_wav = crate::audio::synthesize_mouse_wav("crisp");
-    let duel_wav = crate::audio::synthesize_handover_wav("soft-chime");
+    let duel_wav = crate::audio::cat_banter_wav_44k();
 
     let bg = Some(model::Rgb::from_hex(0xF2EFE9));
     let mut settings = Settings {
@@ -1412,15 +1412,29 @@ pub fn render_demo_assets(dir: &std::path::Path) -> Result<(), String> {
                 mix_wav(&mut audio_mix, &mouse_wav, t, 0.75);
             }
 
-            // Two-cat Handover Duel (Kesha -> Xiaohei)
+            // Smooth 1.45s duck-out & paw-wave handover (Kesha -> Xiaohei)
             if f == 255 {
                 anim.request_breed_change("xiaohei-cat", true);
                 settings.breed = "xiaohei-cat".into();
             }
+            if f == 315 || f == 325 || f == 335 {
+                anim.on_key_down(
+                    if f == 315 {
+                        8
+                    } else if f == 325 {
+                        0
+                    } else {
+                        17
+                    },
+                    false,
+                    true,
+                ); // C A T
+                mix_wav(&mut audio_mix, &kb_wavs[(f / 10) % kb_wavs.len()], t, 0.72);
+            }
 
-            // Switch to Golden Shaded British Shorthair
-            if f == 444 {
-                anim.request_breed_change("lili-golden-kitten", false);
+            // Smooth handover to Golden Shaded British Shorthair
+            if f == 372 {
+                anim.request_breed_change("lili-golden-kitten", true);
                 settings.breed = "lili-golden-kitten".into();
                 settings.keyboard_style = model::KeyboardStyle::Classic60;
             }
@@ -1431,13 +1445,13 @@ pub fn render_demo_assets(dir: &std::path::Path) -> Result<(), String> {
                 }
             }
 
-            // Switch to Kiki Ragdoll with Custom RGB Mechanical keyboard
-            if f == 522 {
-                anim.request_breed_change("kiki-ragdoll", false);
+            // Smooth handover to Kiki Ragdoll with Custom RGB Mechanical keyboard
+            if f == 510 {
+                anim.request_breed_change("kiki-ragdoll", true);
                 settings.breed = "kiki-ragdoll".into();
                 settings.keyboard_style = model::KeyboardStyle::RetroRgb;
             }
-            if f == 540 || f == 552 || f == 564 {
+            if f == 564 || f == 574 || f == 584 {
                 anim.on_key_down(49, false, true); // Space
                 mix_wav(&mut audio_mix, &kb_wavs[0], t, 0.65);
             }

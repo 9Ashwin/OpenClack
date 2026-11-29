@@ -657,7 +657,9 @@ pub struct Settings {
     pub click_through: bool,
     pub always_on_top: bool,
     pub reduced_motion: bool,
-    pub mirror_horizontal: bool,
+    /// Desk perspective: false = user view (upright keyboard + right mouse, default),
+    /// true = companion view (keyboard & mouse rotated 180° facing the cat).
+    pub cat_perspective: bool,
     /// Auto-rotate to the next cat with handover duel every N minutes (0 = off).
     pub auto_rotate_minutes: u32,
     /// UI language: "auto", "zh", or "en".
@@ -692,7 +694,7 @@ impl Default for Settings {
             click_through: false,
             always_on_top: true,
             reduced_motion: false,
-            mirror_horizontal: false,
+            cat_perspective: false,
             auto_rotate_minutes: 0,
             language: "auto".into(),
             hide_in_fullscreen: true,
@@ -1464,7 +1466,7 @@ mod tests {
             scale: 0.10,
             keyboard_volume: 250,
             click_through: true,
-            mirror_horizontal: true,
+            cat_perspective: true,
             auto_rotate_minutes: 30,
             language: "en".into(),
             ..Default::default()
@@ -1475,7 +1477,7 @@ mod tests {
         assert_eq!(loaded.breed, "kiki-ragdoll");
         assert!((loaded.scale - MIN_SCALE).abs() < 1e-6);
         assert_eq!(loaded.keyboard_volume, 100);
-        assert!(loaded.mirror_horizontal);
+        assert!(loaded.cat_perspective);
         assert_eq!(loaded.auto_rotate_minutes, 30);
         assert!(loaded.use_english());
         assert!(!loaded.click_through, "click_through must reset on launch");

@@ -1023,19 +1023,19 @@ unsafe fn build_companion_pane(
     add_divider(mtm, &card_motion, cy, card_w);
     cy += 8.0;
 
-    // Mirror
+    // Desk perspective (User vs Companion view)
     add_row_title(
         mtm,
         &card_motion,
         if en {
-            "Mirror Horizontally"
+            "Companion Perspective"
         } else {
-            "左右镜像翻转"
+            "伙伴视角翻转"
         },
         Some(if en {
-            "Flip companion and mouse horizontally to match your desk side."
+            "Default: user view (upright keyboard + right mouse); turn on to flip desk toward companion."
         } else {
-            "水平镜像伙伴和鼠标位置，适配屏幕左侧或右侧摆放。"
+            "默认人的视角（正放键盘 + 右手鼠标）；开启后键鼠翻转 180° 朝向伙伴。"
         }),
         cy,
         card_w - 80.0,
@@ -1045,7 +1045,7 @@ unsafe fn build_companion_pane(
         delegate,
         card_w - 56.0,
         cy + 12.0,
-        settings.mirror_horizontal,
+        settings.cat_perspective,
         CTRL_MIRROR,
     ));
     cy += 52.0;
@@ -1057,14 +1057,14 @@ unsafe fn build_companion_pane(
         mtm,
         &card_motion,
         if en {
-            "Handover Duel Animation"
+            "Shift Handover Animation"
         } else {
-            "换班对峙动画"
+            "换班接力动画"
         },
         Some(if en {
-            "Play a two-companion standoff when switching characters."
+            "Smooth duck-out and paw-wave greeting when switching companions (typing interrupts)."
         } else {
-            "切换伙伴时播放两只角色进场、对峙和接班动画。"
+            "切换伙伴时播放退场与探头挥爪打招呼动画（敲键可随时打断）。"
         }),
         cy,
         card_w - 80.0,

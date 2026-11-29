@@ -6,6 +6,26 @@ const SAMPLE_RATE: u32 = 44_100;
 const CAT_BANTER_WAV: &[u8] = include_bytes!("../assets/cat-banter.wav");
 const CAT_MEOW_WAV: &[u8] = include_bytes!("../assets/cat-meow.wav");
 
+/// Return embedded CC0 cat banter resampled to 44.1 kHz mono 16-bit PCM WAV for offline demo mixing.
+pub fn cat_banter_wav_44k() -> Vec<u8> {
+    if CAT_BANTER_WAV.len() <= 44 {
+        return synthesize_handover_wav("soft-chime");
+    }
+    let src: Vec<f64> = CAT_BANTER_WAV[44..]
+        .chunks_exact(2)
+        .map(|c| i16::from_le_bytes([c[0], c[1]]) as f64 / 32_768.0)
+        .collect();
+    // Source is 22,050 Hz -> 2x linear interpolation to 44,100 Hz.
+    let mut out = Vec::with_capacity(src.len() * 2);
+    for i in 0..src.len() {
+        let a = src[i];
+        let b = if i + 1 < src.len() { src[i + 1] } else { a };
+        out.push(a);
+        out.push((a + b) * 0.5);
+    }
+    encode_wav_mono(&out)
+}
+
 /// Encode mono f64 samples (-1.0..1.0) into a standard 16-bit PCM WAV buffer.
 pub fn encode_wav_mono(samples: &[f64]) -> Vec<u8> {
     let data_bytes = (samples.len() * 2) as u32;

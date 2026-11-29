@@ -24,7 +24,7 @@
   <sub>▲ <strong>Rendered directly by the OpenClack engine</strong>: realistic cats typing with floating key bubbles · 16-direction cursor tracking & left/right click highlights · two-companion handover duel with palette cross-fade · custom RGB keyboard (<a href="https://github.com/9Ashwin/OpenClack/releases/latest/download/OpenClack-demo.mp4">Watch full 1080p MP4 with audio</a>)</sub>
 </p>
 
-> **Why OpenClack?** — Built with pure Rust + native macOS AppKit (zero Electron, zero WebView), OpenClack balances liveliness with calm focus: your companion types alongside you, tracks your cursor across 16 directions, and stages playful handover duels when switching characters — yet rests peacefully still with minimal CPU usage whenever your hands are off the keyboard and mouse.
+> **Why OpenClack?** — Built with pure Rust + native macOS AppKit (zero Electron, zero WebView), OpenClack pairs lively companionship with calm focus: defaults to a natural **user-facing desk perspective** (upright keyboard + right-hand mouse, with 1-click flip to companion view), tracks your cursor across 16 directions, plays a crisp duck-out & paw-wave handover when switching companions, and rests quietly still with minimal CPU whenever your hands are off the desk.
 
 ---
 
@@ -34,9 +34,9 @@
 - Ships with 8 curated realistic cat presets fetched on-demand from [codex-pets.net](https://codex-pets.net/): **Fluffy Gray Tuxedo, Black Cat, Golden Shaded, Dragon Li Tabby, Ragdoll, Orange Tabby, Calico, and Silver Chinchilla**.
 - Full support for **Codex Pets V1 / V2 spritesheets** (including smooth V2 16-direction cursor tracking), static transparent images, and local ZIP/folder imports via URL, pet ID, or `npx` command.
 
-| Realistic Gray Tuxedo · Live Typing & Bubbles | Two-Companion Handover Duel (Any Pair!) |
+| Realistic Gray Tuxedo · Live Typing & Bubbles | Quick Shift Handover · Paw-Wave Greeting (Interruptible) |
 | :---: | :---: |
-| <img src="./docs/images/01-kesha-typing.png" alt="Realistic cat typing sync" width="100%" /> | <img src="./docs/images/04-handover-duel.png" alt="Two-cat handover duel" width="100%" /> |
+| <img src="./docs/images/01-kesha-typing.png" alt="Realistic cat typing sync" width="100%" /> | <img src="./docs/images/04-handover-duel.png" alt="Black cat paw-wave handover greeting" width="100%" /> |
 
 ### 2. Distinct Left/Right Mouse Clicks & Companion-Matched Keyboards
 - Cleanly distinguishes **Left, Right, and Middle clicks** (including Mac Trackpad two-finger click & `Control + Click`) with crisp clipped button highlights and floating bubbles.
@@ -58,9 +58,9 @@
 | :---: | :---: |
 | <img src="./docs/images/settings-companion.png" alt="Companion settings" width="100%" /> | <img src="./docs/images/settings-input.png" alt="Input and sound settings" width="100%" /> |
 
-### 4. Multi-Voice Handover Audio & Tactile Mechanical Acoustics
+### 4. Realistic CC0 Cat Handover Audio & Tactile Mechanical Acoustics
 - Synthesized mechanical switches (**MX Clear, Linear Red, Clicky Blue, Topre Thock**) and mouse microswitches, plus custom `.wav` packs.
-- Universal handover sound profiles (**Soft Chime, macOS Glass, macOS Hero, Playful Arcade Duel**) with instant preview in Settings, fitting every companion cleanly, plus per-pet custom overrides via `sounds/voices/<pet-id>.wav`.
+- Built-in realistic CC0 cat banter (**Cat Banter, Cute Meow**) for cat companions (automatically falls back to **Soft Chime** for custom non-cat companions), plus **macOS Glass, macOS Hero, Playful Arcade Duel** with instant preview in Settings and per-pet overrides via `sounds/voices/<pet-id>.wav`.
 
 ---
 
@@ -110,8 +110,9 @@ Import with: /Applications/OpenClack.app/Contents/MacOS/OpenClack --import-cat "
 
 ---
 
-## Third-Party Assets & Attribution
+## Inspiration, Third-Party Assets & Attribution
 
+- **Inspiration**: The desktop keyboard & mouse companion concept is inspired by **Clack**. OpenClack is an independent clean-room open-source implementation built from scratch in pure Rust + native AppKit.
 - **Source Code License**: OpenClack's source code is open source under the [MIT License](./LICENSE).
 - **Third-Party Companion Spritesheets (codex-pets.net)**:
   - The curated companion presets and online URL importer reference community spritesheets hosted on **[codex-pets.net](https://codex-pets.net/)**. Copyright and licensing for all companion artwork remain with their **respective creators and codex-pets.net**.

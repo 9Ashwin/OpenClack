@@ -61,7 +61,7 @@ impl CachedSprite {
 }
 
 struct CachedKeyboardBase {
-    key: (u8, bool, [u8; 24]),
+    key: (u8, bool, bool, [u8; 24]),
     image: Retained<NSImage>,
 }
 
@@ -73,17 +73,46 @@ thread_local! {
 pub const SCENE_W: f64 = 480.0;
 pub const SCENE_H: f64 = 360.0;
 
-// User-facing desk geometry in logical scene coordinates (origin top-left, flipped view):
-// Upright readable QWERTY keyboard on the left, ergonomic mouse on the right, companion behind the desk!
+// Desk geometry in logical scene coordinates (origin top-left, flipped view):
+// User view (default): upright keyboard on left (204), ergonomic mouse on right (374), companion behind (232).
+// Companion view (cat_perspective = true): 180°-rotated keyboard on right (276), mouse on left (106), companion behind (248).
 const KB_TOP_Y: f64 = 266.0;
 const KB_BOT_Y: f64 = 330.0;
-const KB_CENTER_X: f64 = 204.0;
 const KB_TOP_W: f64 = 224.0;
 const KB_BOT_W: f64 = 246.0;
-
-const MOUSE_REST_X: f64 = 374.0;
 const MOUSE_REST_Y: f64 = 302.0;
-const DESK_CENTER_X: f64 = 232.0;
+
+fn kb_center_x(cat_perspective: bool) -> f64 {
+    if cat_perspective {
+        276.0
+    } else {
+        204.0
+    }
+}
+
+fn kb_cache_x(cat_perspective: bool) -> f64 {
+    if cat_perspective {
+        144.0
+    } else {
+        72.0
+    }
+}
+
+fn mouse_rest_x(cat_perspective: bool) -> f64 {
+    if cat_perspective {
+        106.0
+    } else {
+        374.0
+    }
+}
+
+fn desk_center_x(cat_perspective: bool) -> f64 {
+    if cat_perspective {
+        248.0
+    } else {
+        232.0
+    }
+}
 
 fn ns_color(rgb: Rgb, alpha: f64) -> Retained<NSColor> {
     NSColor::colorWithSRGBRed_green_blue_alpha(rgb.r, rgb.g, rgb.b, alpha)
@@ -106,30 +135,35 @@ fn ease_out_cubic(t: f64) -> f64 {
     1.0 - (1.0 - t).powi(3)
 }
 
-fn ease_in_out(t: f64) -> f64 {
-    let t = t.clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
 fn lerp(a: f64, b: f64, t: f64) -> f64 {
     a + (b - a) * t
 }
 
 /// Map normalized keyboard coordinates (nx in 0..1, ny in 0..1) into scene coordinates.
-pub fn keyboard_point(nx: f64, ny: f64) -> (f64, f64) {
+pub fn keyboard_point(nx: f64, ny: f64, cat_perspective: bool) -> (f64, f64) {
     let ny = ny.clamp(0.0, 1.0);
     let nx = nx.clamp(0.0, 1.0);
-    let w = lerp(KB_TOP_W - 14.0, KB_BOT_W - 16.0, ny);
-    let x = KB_CENTER_X + (nx - 0.5) * w;
-    let y = lerp(KB_TOP_Y + 6.0, KB_BOT_Y - 7.0, ny);
+    let (vx, vy) = if cat_perspective {
+        (1.0 - nx, 1.0 - ny)
+    } else {
+        (nx, ny)
+    };
+    let w = lerp(KB_TOP_W - 14.0, KB_BOT_W - 16.0, vy);
+    let x = kb_center_x(cat_perspective) + (vx - 0.5) * w;
+    let y = lerp(KB_TOP_Y + 6.0, KB_BOT_Y - 7.0, vy);
     (x, y)
 }
 
-pub fn mouse_point(anim: &AnimationState) -> (f64, f64) {
-    // Allow generous sweep right/up/down while clamping left excursion so mouse never clips under keyboard.
-    let mx = anim.mouse_x.clamp(-0.55, 1.0) * 32.0;
+pub fn mouse_point(anim: &AnimationState, cat_perspective: bool) -> (f64, f64) {
+    let rest_x = mouse_rest_x(cat_perspective);
+    // Clamp inward excursion toward keyboard so mouse never clips under keyboard.
+    let mx = if cat_perspective {
+        anim.mouse_x.clamp(-1.0, 0.55) * 32.0
+    } else {
+        anim.mouse_x.clamp(-0.55, 1.0) * 32.0
+    };
     let my = anim.mouse_y.clamp(-1.0, 1.0) * 22.0;
-    (MOUSE_REST_X + mx, MOUSE_REST_Y + my)
+    (rest_x + mx, MOUSE_REST_Y + my)
 }
 
 /// Draw the entire scene scaled to fill `bounds` (flipped coordinate space).
@@ -144,6 +178,7 @@ pub unsafe fn draw_scene(
     let scale = sx.min(sy);
     let offset_x = (bounds.size.width - SCENE_W * scale) * 0.5;
     let offset_y = (bounds.size.height - SCENE_H * scale) * 0.5;
+    let cat_persp = settings.cat_perspective;
 
     let Some(ctx) = NSGraphicsContext::currentContext() else {
         return;
@@ -152,14 +187,10 @@ pub unsafe fn draw_scene(
     let transform = NSAffineTransform::transform();
     transform.translateXBy_yBy(offset_x, offset_y);
     transform.scaleBy(scale);
-    if settings.mirror_horizontal {
-        transform.translateXBy_yBy(SCENE_W, 0.0);
-        transform.scaleXBy_yBy(-1.0, 1.0);
-    }
     transform.concat();
 
     // Soft ground shadow under keyboard & mouse
-    draw_ground_shadows(anim);
+    draw_ground_shadows(anim, cat_persp);
 
     let active_cat = catalog.cat_by_id(&anim.active_breed);
     let palette = if let Some(handover) = &anim.handover {
@@ -173,10 +204,9 @@ pub unsafe fn draw_scene(
         );
         let (phase, p) = handover.phase();
         let blend = match phase {
-            HandoverPhase::Approach => 0.0,
-            HandoverPhase::Duel => 0.5,
-            HandoverPhase::Retreat => 0.5 + p * 0.5,
-            HandoverPhase::Settle => 1.0,
+            HandoverPhase::Retire => p * 0.4,
+            HandoverPhase::Emerge => 0.4 + p * 0.6,
+            HandoverPhase::Greet => 1.0,
         };
         KeyboardPalette {
             chassis: p_out.chassis.lerp(p_in.chassis, blend),
@@ -195,8 +225,8 @@ pub unsafe fn draw_scene(
 
     if let Some(handover) = &anim.handover {
         // Draw companions BEHIND keyboard & mouse during handover so they sit naturally on the desk!
-        draw_handover_cats(handover, anim.time, catalog);
-        draw_mouse(anim, false, palette);
+        draw_handover_cats(handover, anim.time, catalog, cat_persp);
+        draw_mouse(anim, false, palette, cat_persp);
         draw_keyboard(anim, settings, palette);
     } else {
         let cat = active_cat;
@@ -209,25 +239,27 @@ pub unsafe fn draw_scene(
                 anim,
                 settings.paused,
                 settings.reduced_motion,
+                cat_persp,
             );
         } else {
-            draw_loading_companion_placeholder(cat, anim.time, settings.use_english());
+            draw_loading_companion_placeholder(cat, anim.time, settings.use_english(), cat_persp);
         }
         // Middle layer: mouse & keyboard (palette-adapted to companion or user preset!)
-        draw_mouse(anim, anim.mouse_blend > 0.2, palette);
+        draw_mouse(anim, anim.mouse_blend > 0.2, palette, cat_persp);
         draw_keyboard(anim, settings, palette);
-        // Top layer: floating keycap / mouse-click bubbles (unmirrored text so always legible)
+        // Top layer: floating keycap / mouse-click bubbles (always upright readable text)
         if settings.show_key_bubbles && !settings.privacy_mode {
-            draw_bubbles(anim, settings.mirror_horizontal);
+            draw_bubbles(anim, cat_persp);
         }
     }
 
     ctx.restoreGraphicsState();
 }
 
-unsafe fn draw_ground_shadows(anim: &AnimationState) {
+unsafe fn draw_ground_shadows(anim: &AnimationState, cat_perspective: bool) {
+    let kb_cx = kb_center_x(cat_perspective);
     let kb_shadow = NSBezierPath::bezierPathWithOvalInRect(rect(
-        KB_CENTER_X - KB_BOT_W * 0.52,
+        kb_cx - KB_BOT_W * 0.52,
         KB_BOT_Y - 4.0,
         KB_BOT_W * 1.04,
         16.0,
@@ -235,22 +267,33 @@ unsafe fn draw_ground_shadows(anim: &AnimationState) {
     rgba(0.0, 0.0, 0.0, 0.16).setFill();
     kb_shadow.fill();
 
-    let (mx, my) = mouse_point(anim);
+    let (mx, my) = mouse_point(anim, cat_perspective);
     let m_shadow = NSBezierPath::bezierPathWithOvalInRect(rect(mx - 17.0, my + 14.0, 34.0, 12.0));
     rgba(0.0, 0.0, 0.0, 0.14).setFill();
     m_shadow.fill();
 }
 
-unsafe fn draw_mouse(anim: &AnimationState, active: bool, palette: KeyboardPalette) {
-    let (mx, my) = mouse_point(anim);
+unsafe fn draw_mouse(
+    anim: &AnimationState,
+    active: bool,
+    palette: KeyboardPalette,
+    cat_perspective: bool,
+) {
+    let (mx, my) = mouse_point(anim, cat_perspective);
     let Some(ctx) = NSGraphicsContext::currentContext() else {
         return;
     };
     ctx.saveGraphicsState();
     let t = NSAffineTransform::transform();
     t.translateXBy_yBy(mx, my);
-    // Natural slight ergonomic tilt toward right hand
-    t.rotateByDegrees(8.0 + anim.mouse_x * 14.0);
+    // User view: upright mouse tilted slightly toward right hand.
+    // Companion view: 180° rotated facing the cat on the cat's right (viewer's left) so Left/Right buttons match cat's hands!
+    let angle = if cat_perspective {
+        172.0 + anim.mouse_x * 14.0
+    } else {
+        8.0 + anim.mouse_x * 14.0
+    };
+    t.rotateByDegrees(angle);
     t.concat();
 
     // Outer ergonomic shell (upright viewer perspective: Left button = left half, Right button = right half!)
@@ -330,7 +373,6 @@ unsafe fn draw_mouse(anim: &AnimationState, active: bool, palette: KeyboardPalet
     ctx.restoreGraphicsState();
 }
 
-const KB_CACHE_X: f64 = 72.0;
 const KB_CACHE_Y: f64 = 258.0;
 const KB_CACHE_W: f64 = 264.0;
 const KB_CACHE_H: f64 = 88.0;
@@ -338,8 +380,9 @@ const KB_CACHE_H: f64 = 88.0;
 fn keyboard_cache_key(
     style: KeyboardStyle,
     show_labels: bool,
+    cat_perspective: bool,
     p: KeyboardPalette,
-) -> (u8, bool, [u8; 24]) {
+) -> (u8, bool, bool, [u8; 24]) {
     let s = match style {
         KeyboardStyle::Classic60 => 0,
         KeyboardStyle::MacMagic => 1,
@@ -372,9 +415,10 @@ fn keyboard_cache_key(
         q(p.accent_legend.g),
         q(p.accent_legend.b),
     ];
-    (s, show_labels, bytes)
+    (s, show_labels, cat_perspective, bytes)
 }
 
+#[allow(clippy::too_many_arguments)]
 unsafe fn draw_single_keycap(
     key: &crate::keymap::KeyDef,
     style: KeyboardStyle,
@@ -383,7 +427,9 @@ unsafe fn draw_single_keycap(
     palette: KeyboardPalette,
     press: f64,
     show_labels: bool,
+    cat_perspective: bool,
 ) {
+    let kb_cx = kb_center_x(cat_perspective);
     let pad_x = match style {
         KeyboardStyle::MacMagic => 0.026,
         KeyboardStyle::RetroRgb => 0.042,
@@ -402,8 +448,14 @@ unsafe fn draw_single_keycap(
         2.2
     };
 
-    let vis_row = key.visual_row();
-    let (vx0, vx1) = key.visual_span();
+    let (vis_row, (vx0, vx1)) = if cat_perspective {
+        (
+            KEYBOARD_ROWS as u8 - 1 - key.row,
+            (KEYBOARD_UNITS_W - (key.x + key.w), KEYBOARD_UNITS_W - key.x),
+        )
+    } else {
+        (key.visual_row(), key.visual_span())
+    };
     let row_top = top_y + (bot_y - top_y) * pad_y + vis_row as f64 * row_h;
     let row_bot = row_top + row_h - key_gap_y;
     let t_top = ((row_top - top_y) / (bot_y - top_y)).clamp(0.0, 1.0);
@@ -426,10 +478,10 @@ unsafe fn draw_single_keycap(
         } else {
             1.7
         };
-    let p_tl = pt(KB_CENTER_X + (u0 - 0.5) * w_top, row_top + sink);
-    let p_tr = pt(KB_CENTER_X + (u1 - 0.5) * w_top, row_top + sink);
-    let p_br = pt(KB_CENTER_X + (u1 - 0.5) * w_bot, row_bot + sink);
-    let p_bl = pt(KB_CENTER_X + (u0 - 0.5) * w_bot, row_bot + sink);
+    let p_tl = pt(kb_cx + (u0 - 0.5) * w_top, row_top + sink);
+    let p_tr = pt(kb_cx + (u1 - 0.5) * w_top, row_top + sink);
+    let p_br = pt(kb_cx + (u1 - 0.5) * w_bot, row_bot + sink);
+    let p_bl = pt(kb_cx + (u0 - 0.5) * w_bot, row_bot + sink);
 
     let cap = NSBezierPath::bezierPath();
     cap.moveToPoint(p_tl);
@@ -468,8 +520,21 @@ unsafe fn draw_single_keycap(
             ns_color(palette.legend, 0.88)
         };
         let font_size = if key.cap.len() > 2 { 5.0 } else { 6.2 };
-        // Upright user-facing keycap legends!
-        draw_centered_text(key.cap, cx, cy, font_size, true, &text_col);
+        if cat_perspective {
+            // Rotate keycap legend 180° to face the companion!
+            if let Some(ctx) = NSGraphicsContext::currentContext() {
+                ctx.saveGraphicsState();
+                let t = NSAffineTransform::transform();
+                t.translateXBy_yBy(cx, cy);
+                t.rotateByDegrees(180.0);
+                t.concat();
+                draw_centered_text(key.cap, 0.0, 0.0, font_size, true, &text_col);
+                ctx.restoreGraphicsState();
+            }
+        } else {
+            // Upright user-facing keycap legends!
+            draw_centered_text(key.cap, cx, cy, font_size, true, &text_col);
+        }
     }
 }
 
@@ -477,7 +542,10 @@ unsafe fn render_keyboard_base_image(
     style: KeyboardStyle,
     palette: KeyboardPalette,
     show_labels: bool,
+    cat_perspective: bool,
 ) -> Option<Retained<NSImage>> {
+    let kb_cx = kb_center_x(cat_perspective);
+    let cache_x = kb_cache_x(cat_perspective);
     let scale = 2.0;
     let pw = (KB_CACHE_W * scale) as isize;
     let ph = (KB_CACHE_H * scale) as isize;
@@ -499,11 +567,11 @@ unsafe fn render_keyboard_base_image(
     NSGraphicsContext::setCurrentContext(Some(&ctx));
     ctx.saveGraphicsState();
 
-    // Flip to match scene coordinates (top-left origin) shifted by (-KB_CACHE_X, -KB_CACHE_Y)
+    // Flip to match scene coordinates (top-left origin) shifted by (-cache_x, -KB_CACHE_Y)
     let t = NSAffineTransform::transform();
     t.translateXBy_yBy(0.0, ph as f64);
     t.scaleXBy_yBy(scale, -scale);
-    t.translateXBy_yBy(-KB_CACHE_X, -KB_CACHE_Y);
+    t.translateXBy_yBy(-cache_x, -KB_CACHE_Y);
     t.concat();
 
     let (top_y, bot_y, lip_h) = match style {
@@ -511,10 +579,10 @@ unsafe fn render_keyboard_base_image(
         KeyboardStyle::RetroRgb => (KB_TOP_Y - 2.0, KB_BOT_Y + 2.0, 9.0),
         KeyboardStyle::Classic60 => (KB_TOP_Y, KB_BOT_Y, 6.0),
     };
-    let tl = pt(KB_CENTER_X - KB_TOP_W * 0.5, top_y);
-    let tr = pt(KB_CENTER_X + KB_TOP_W * 0.5, top_y);
-    let br = pt(KB_CENTER_X + KB_BOT_W * 0.5, bot_y);
-    let bl = pt(KB_CENTER_X - KB_BOT_W * 0.5, bot_y);
+    let tl = pt(kb_cx - KB_TOP_W * 0.5, top_y);
+    let tr = pt(kb_cx + KB_TOP_W * 0.5, top_y);
+    let br = pt(kb_cx + KB_BOT_W * 0.5, bot_y);
+    let bl = pt(kb_cx - KB_BOT_W * 0.5, bot_y);
 
     // 3D front lip
     let lip = NSBezierPath::bezierPath();
@@ -544,7 +612,16 @@ unsafe fn render_keyboard_base_image(
     chassis.stroke();
 
     for key in KEYS {
-        draw_single_keycap(key, style, top_y, bot_y, palette, 0.0, show_labels);
+        draw_single_keycap(
+            key,
+            style,
+            top_y,
+            bot_y,
+            palette,
+            0.0,
+            show_labels,
+            cat_perspective,
+        );
     }
 
     ctx.restoreGraphicsState();
@@ -557,13 +634,16 @@ unsafe fn render_keyboard_base_image(
 
 unsafe fn draw_keyboard(anim: &AnimationState, settings: &Settings, palette: KeyboardPalette) {
     let style = settings.keyboard_style;
+    let cat_persp = settings.cat_perspective;
+    let kb_cx = kb_center_x(cat_persp);
+    let cache_x = kb_cache_x(cat_persp);
     let (top_y, bot_y, lip_h) = match style {
         KeyboardStyle::MacMagic => (KB_TOP_Y + 5.0, KB_BOT_Y - 4.0, 2.5),
         KeyboardStyle::RetroRgb => (KB_TOP_Y - 2.0, KB_BOT_Y + 2.0, 9.0),
         KeyboardStyle::Classic60 => (KB_TOP_Y, KB_BOT_Y, 6.0),
     };
-    let br = pt(KB_CENTER_X + KB_BOT_W * 0.5, bot_y);
-    let bl = pt(KB_CENTER_X - KB_BOT_W * 0.5, bot_y);
+    let br = pt(kb_cx + KB_BOT_W * 0.5, bot_y);
+    let bl = pt(kb_cx - KB_BOT_W * 0.5, bot_y);
 
     // Custom RGB underglow halo along front edge for RetroRgb style
     if style == KeyboardStyle::RetroRgb {
@@ -585,12 +665,13 @@ unsafe fn draw_keyboard(anim: &AnimationState, settings: &Settings, palette: Key
     }
 
     // Fast 1-blit cached static keyboard base (avoids shaping 60 CoreText keycap legends every frame!)
-    let key = keyboard_cache_key(style, settings.show_key_labels, palette);
+    let key = keyboard_cache_key(style, settings.show_key_labels, cat_persp, palette);
     KEYBOARD_CACHE.with(|cell| {
         let mut guard = cell.borrow_mut();
         let need_rebuild = guard.as_ref().is_none_or(|cached| cached.key != key);
         if need_rebuild {
-            if let Some(img) = render_keyboard_base_image(style, palette, settings.show_key_labels)
+            if let Some(img) =
+                render_keyboard_base_image(style, palette, settings.show_key_labels, cat_persp)
             {
                 *guard = Some(CachedKeyboardBase { key, image: img });
             }
@@ -598,7 +679,7 @@ unsafe fn draw_keyboard(anim: &AnimationState, settings: &Settings, palette: Key
         if let Some(cached) = guard.as_ref() {
             draw_image_upright(
                 &cached.image,
-                rect(KB_CACHE_X, KB_CACHE_Y, KB_CACHE_W, KB_CACHE_H),
+                rect(cache_x, KB_CACHE_Y, KB_CACHE_W, KB_CACHE_H),
                 NSRect::ZERO,
             );
         }
@@ -639,6 +720,7 @@ unsafe fn draw_keyboard(anim: &AnimationState, settings: &Settings, palette: Key
                         palette,
                         press,
                         settings.show_key_labels,
+                        cat_persp,
                     );
                 }
             }
@@ -646,9 +728,14 @@ unsafe fn draw_keyboard(anim: &AnimationState, settings: &Settings, palette: Key
     }
 }
 
-unsafe fn draw_loading_companion_placeholder(cat: &CatTheme, time: f64, english: bool) {
+unsafe fn draw_loading_companion_placeholder(
+    cat: &CatTheme,
+    time: f64,
+    english: bool,
+    cat_perspective: bool,
+) {
     let pulse = 0.65 + 0.35 * (time * 3.2).sin();
-    let cx = DESK_CENTER_X;
+    let cx = desk_center_x(cat_perspective);
     let cy = KB_TOP_Y - 56.0;
     let w = 188.0;
     let h = 44.0;
@@ -674,28 +761,50 @@ unsafe fn draw_loading_companion_placeholder(cat: &CatTheme, time: f64, english:
 
 #[derive(Clone, Copy)]
 enum HandoverActorPose {
-    Idle { look_left: bool },
-    Walk { facing_right: bool, phase: f64 },
-    Duel { facing_right: bool, time: f64 },
-    Settle { bounce: f64 },
+    /// Outgoing companion curls down (Row 5 Col 0..3) and ducks behind the keyboard.
+    Retire { progress: f64 },
+    /// Incoming companion rises smoothly from behind the keyboard (Row 0 -> Row 3 Col 1).
+    Emerge { progress: f64 },
+    /// Incoming companion waves a paw hello (Row 3 Col 1 -> Col 2 -> Col 3 -> Row 0) and settles.
+    Greet { progress: f64 },
 }
 
+#[allow(clippy::too_many_arguments)]
 unsafe fn draw_handover_actor(
     cat: &CatTheme,
     catalog: &Catalog,
     cx: f64,
-    ground_y: f64,
+    dy: f64,
+    scale_factor: f64,
+    tilt_deg: f64,
     pose: HandoverActorPose,
-    time: f64,
+    alpha: f64,
 ) {
+    if alpha <= 0.01 {
+        return;
+    }
     if let Some(img_path) = catalog.custom_image_path(cat) {
-        draw_custom_handover_actor(&img_path, cat.sprite_layout, cx, ground_y, pose, time);
+        draw_custom_handover_actor(
+            &img_path,
+            cat.sprite_layout,
+            cx,
+            dy,
+            scale_factor,
+            tilt_deg,
+            pose,
+            alpha,
+        );
     }
 }
 
 /// Draw an NSImage right-side-up in flipped scene coordinates, working identically both inside
 /// live `PetCanvasView` (`isFlipped == true`) and offline Y-flipped `NSBitmapImageRep` contexts.
 unsafe fn draw_image_upright(img: &NSImage, dest: NSRect, src: NSRect) {
+    draw_image_upright_alpha(img, dest, src, 1.0);
+}
+
+unsafe fn draw_image_upright_alpha(img: &NSImage, dest: NSRect, src: NSRect, alpha: f64) {
+    let frac = alpha.clamp(0.0, 1.0);
     let needs_unflip = NSGraphicsContext::currentContext().is_some_and(|c| !c.isFlipped());
     if needs_unflip {
         if let Some(ctx) = NSGraphicsContext::currentContext() {
@@ -716,7 +825,7 @@ unsafe fn draw_image_upright(img: &NSImage, dest: NSRect, src: NSRect) {
                 ),
                 src,
                 NSCompositingOperation::SourceOver,
-                1.0,
+                frac,
                 false,
                 None,
             );
@@ -728,300 +837,227 @@ unsafe fn draw_image_upright(img: &NSImage, dest: NSRect, src: NSRect) {
         dest,
         src,
         NSCompositingOperation::SourceOver,
-        1.0,
+        frac,
         true,
         None,
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 unsafe fn draw_custom_handover_actor(
     path: &std::path::Path,
     layout: SpriteLayout,
     cx: f64,
-    ground_y: f64,
+    dy: f64,
+    scale_factor: f64,
+    tilt_deg: f64,
     pose: HandoverActorPose,
-    _time: f64,
+    alpha: f64,
 ) {
     let Some(ctx) = NSGraphicsContext::currentContext() else {
         return;
     };
     with_cached_sprite(path, layout, |sprite| {
-        // Codex Pets official row semantics (verified directly against V1 & V2 spritesheets):
-        // Row 0: Idle, Row 1: Walk/Run Right (->), Row 2: Walk/Run Left (<-),
-        // Row 3: Paw Tap / Wave, Row 4: Hop / Jump, Row 5: Sleep,
-        // Row 6: Playful Swat / Typing, Row 7: Sitting Curious Look, Row 8: Battle / Duel Stance,
-        // Row 9-10 (V2): 16 clockwise look directions (9,4 = right, 10,4 = left).
-        let (hop_y, tilt_deg, flip_x, src_rect) = match pose {
-            HandoverActorPose::Idle { look_left } => {
-                let src = match sprite.layout {
-                    SpriteLayout::CodexV2 if look_left && sprite.has_exact_cell(10, 4) => {
-                        sprite.cell_src_rect(10, 4)
-                    }
-                    SpriteLayout::CodexV1 | SpriteLayout::CodexV2 => sprite
-                        .pick_cell(0, 0)
-                        .map(|(r, c)| sprite.cell_src_rect(r, c))
-                        .unwrap_or(NSRect::ZERO),
-                    _ => NSRect::ZERO,
-                };
-                (0.0, 0.0, false, src)
-            }
-            HandoverActorPose::Walk {
-                facing_right,
-                phase,
-            } => {
-                let (src, need_flip, artificial_hop) = match sprite.layout {
-                    SpriteLayout::CodexV2 => {
-                        // Use clean Row 1 (Walk Right) and mirror horizontally when walking left so
-                        // both directions are 100% symmetrical and immune to Row 2 edge wrap artifacts.
-                        let frame_idx = (phase * 2.6) as usize;
-                        let s = sprite
-                            .pick_cell(1, frame_idx)
-                            .map(|(r, c)| sprite.cell_src_rect(r, c))
-                            .unwrap_or(NSRect::ZERO);
-                        (s, !facing_right, 0.0)
-                    }
-                    SpriteLayout::CodexV1 => {
-                        // Safe unified V1 walk: clean seated front frame with gentle rhythmic hop
-                        // (avoids V1 community sheets whose Row 1/2 mix left/right/backwards frames).
-                        let s = sprite
+        // Pure native Codex Pets V2 row mapping (100% consistent across all curated sheets):
+        // Row 0 Col 0: Idle; Row 3 Col 1..3: Paw Wave Greeting; Row 5 Col 0..3: Cozy Duck/Sleep.
+        let src_rect = match pose {
+            HandoverActorPose::Retire { progress } => match sprite.layout {
+                SpriteLayout::CodexV2 => {
+                    let col = ((progress * 3.8) as usize).min(3);
+                    if sprite.has_exact_cell(5, col) {
+                        sprite.cell_src_rect(5, col)
+                    } else {
+                        sprite
                             .pick_cell(0, 0)
                             .map(|(r, c)| sprite.cell_src_rect(r, c))
-                            .unwrap_or(NSRect::ZERO);
-                        (s, !facing_right, (phase * PI).sin().abs() * 8.0)
+                            .unwrap_or(NSRect::ZERO)
                     }
-                    _ => (NSRect::ZERO, !facing_right, (phase * PI).sin().abs() * 8.0),
-                };
-                (artificial_hop, 0.0, need_flip, src)
-            }
-            HandoverActorPose::Duel { facing_right, time } => {
-                let lean = if facing_right { 5.0 } else { -5.0 };
-                let (src, need_flip) = match sprite.layout {
-                    SpriteLayout::CodexV2 => {
-                        // Row 8 is standardized standoff stance on V2; play deliberately at 4.0 fps!
-                        let s = sprite
-                            .pick_cell(8, (time * 4.0) as usize)
-                            .or_else(|| sprite.pick_cell(6, (time * 4.0) as usize))
-                            .map(|(r, c)| sprite.cell_src_rect(r, c))
-                            .unwrap_or(NSRect::ZERO);
-                        (s, !facing_right)
-                    }
-                    SpriteLayout::CodexV1 => {
-                        // Safe unified V1 duel: clean front pose leaning toward rival (never spins backwards).
-                        let s = sprite
+                }
+                SpriteLayout::CodexV1 => sprite
+                    .pick_cell(0, 0)
+                    .map(|(r, c)| sprite.cell_src_rect(r, c))
+                    .unwrap_or(NSRect::ZERO),
+                _ => NSRect::ZERO,
+            },
+            HandoverActorPose::Emerge { progress } => match sprite.layout {
+                SpriteLayout::CodexV2 => {
+                    let (r, c) = if progress > 0.72 { (3, 1) } else { (0, 0) };
+                    if sprite.has_exact_cell(r, c) {
+                        sprite.cell_src_rect(r, c)
+                    } else {
+                        sprite
                             .pick_cell(0, 0)
                             .map(|(r, c)| sprite.cell_src_rect(r, c))
-                            .unwrap_or(NSRect::ZERO);
-                        (s, !facing_right)
+                            .unwrap_or(NSRect::ZERO)
                     }
-                    _ => (NSRect::ZERO, !facing_right),
-                };
-                (0.0, lean, need_flip, src)
-            }
-            HandoverActorPose::Settle { bounce } => {
-                let src = match sprite.layout {
-                    SpriteLayout::CodexV2 => {
-                        if bounce > 0.25 {
-                            let hop_frame = (((1.0 - bounce) * 5.0) as usize).min(4);
-                            sprite
-                                .pick_cell(4, hop_frame)
-                                .or_else(|| sprite.pick_cell(0, 0))
-                                .map(|(r, c)| sprite.cell_src_rect(r, c))
-                                .unwrap_or(NSRect::ZERO)
-                        } else {
-                            sprite
-                                .pick_cell(0, 0)
-                                .map(|(r, c)| sprite.cell_src_rect(r, c))
-                                .unwrap_or(NSRect::ZERO)
-                        }
+                }
+                SpriteLayout::CodexV1 => sprite
+                    .pick_cell(0, 0)
+                    .map(|(r, c)| sprite.cell_src_rect(r, c))
+                    .unwrap_or(NSRect::ZERO),
+                _ => NSRect::ZERO,
+            },
+            HandoverActorPose::Greet { progress } => match sprite.layout {
+                SpriteLayout::CodexV2 => {
+                    let (r, c) = if progress < 0.28 {
+                        (3, 1)
+                    } else if progress < 0.62 {
+                        (3, 2)
+                    } else if progress < 0.84 {
+                        (3, 3)
+                    } else {
+                        (0, 0)
+                    };
+                    if sprite.has_exact_cell(r, c) {
+                        sprite.cell_src_rect(r, c)
+                    } else {
+                        sprite
+                            .pick_cell(0, 0)
+                            .map(|(r, c)| sprite.cell_src_rect(r, c))
+                            .unwrap_or(NSRect::ZERO)
                     }
-                    SpriteLayout::CodexV1 => sprite
-                        .pick_cell(0, 0)
-                        .map(|(r, c)| sprite.cell_src_rect(r, c))
-                        .unwrap_or(NSRect::ZERO),
-                    _ => NSRect::ZERO,
-                };
-                let hop = if sprite.layout == SpriteLayout::CodexV2 {
-                    0.0
-                } else {
-                    bounce * 8.0
-                };
-                (hop, 0.0, false, src)
-            }
+                }
+                SpriteLayout::CodexV1 => sprite
+                    .pick_cell(0, 0)
+                    .map(|(r, c)| sprite.cell_src_rect(r, c))
+                    .unwrap_or(NSRect::ZERO),
+                _ => NSRect::ZERO,
+            },
         };
 
-        let (draw_w, draw_h) = sprite_draw_size(sprite, 184.0);
+        // Match exact idle companion scale & anchor (204.0, KB_TOP_Y - draw_h + 20.0) for 0px jump!
+        let (base_w, base_h) = sprite_draw_size(sprite, 204.0);
+        let draw_w = base_w * scale_factor;
+        let draw_h = base_h * scale_factor;
+        let base_bottom_y = KB_TOP_Y + 20.0;
+        let center_y = base_bottom_y - draw_h * 0.5 + dy;
+
         ctx.saveGraphicsState();
+        // Clip cleanly behind the keyboard top edge so ducking/emerging feels physically grounded behind the desk!
+        NSBezierPath::bezierPathWithRect(rect(0.0, 0.0, SCENE_W, KB_TOP_Y + 26.0)).addClip();
         let t = NSAffineTransform::transform();
-        t.translateXBy_yBy(cx, ground_y - draw_h * 0.5 - hop_y + 12.0);
+        t.translateXBy_yBy(cx, center_y);
         t.rotateByDegrees(tilt_deg);
-        if flip_x {
-            t.scaleXBy_yBy(-1.0, 1.0);
-        }
         t.concat();
 
-        draw_image_upright(
+        draw_image_upright_alpha(
             &sprite.image,
             rect(-draw_w * 0.5, -draw_h * 0.5, draw_w, draw_h),
             src_rect,
+            alpha,
         );
         ctx.restoreGraphicsState();
     });
 }
 
+fn ease_out_back(t: f64) -> f64 {
+    let t = t.clamp(0.0, 1.0);
+    let c1 = 1.45;
+    let c3 = c1 + 1.0;
+    1.0 + c3 * (t - 1.0).powi(3) + c1 * (t - 1.0).powi(2)
+}
+
 unsafe fn draw_handover_cats(
     handover: &crate::animation::HandoverState,
-    time: f64,
+    _time: f64,
     catalog: &Catalog,
+    cat_perspective: bool,
 ) {
     let outgoing = catalog.cat_by_id(&handover.outgoing_breed);
     let incoming = catalog.cat_by_id(&handover.incoming_breed);
     let (phase, p) = handover.phase();
-    let ground_y = KB_TOP_Y + 2.0;
+    let center_x = desk_center_x(cat_perspective);
 
     match phase {
-        HandoverPhase::Approach => {
-            let e = ease_in_out(p);
-            let in_x = lerp(42.0, DESK_CENTER_X - 76.0, e);
-            let out_x = lerp(
-                DESK_CENTER_X,
-                DESK_CENTER_X + 76.0,
-                ease_out_cubic((p - 0.35).max(0.0) / 0.65),
-            );
-            if p < 0.45 {
-                draw_handover_actor(
-                    outgoing,
-                    catalog,
-                    DESK_CENTER_X,
-                    ground_y,
-                    HandoverActorPose::Idle { look_left: true },
-                    time,
-                );
-            } else {
-                draw_handover_actor(
-                    outgoing,
-                    catalog,
-                    out_x,
-                    ground_y,
-                    HandoverActorPose::Walk {
-                        facing_right: false,
-                        phase: p * 4.0,
-                    },
-                    time,
-                );
-            }
-            draw_handover_actor(
-                incoming,
-                catalog,
-                in_x,
-                ground_y,
-                HandoverActorPose::Walk {
-                    facing_right: true,
-                    phase: p * 8.0,
-                },
-                time,
-            );
-        }
-        HandoverPhase::Duel => {
-            // Eye-to-eye standoff works seamlessly for ANY combination of cats or imported Codex Pets!
-            let tremble = (time * 34.0).sin() * 1.6;
-            let bob = (time * 8.5).sin().abs() * 2.5;
-            draw_handover_actor(
-                incoming,
-                catalog,
-                DESK_CENTER_X - 72.0 + tremble,
-                ground_y - bob * 0.4,
-                HandoverActorPose::Duel {
-                    facing_right: true,
-                    time,
-                },
-                time,
-            );
+        HandoverPhase::Retire => {
+            // 1. Outgoing companion gets cozy (Row 5) and softly ducks down behind the keyboard.
+            let ease = p * p;
+            let dy = ease * 42.0;
+            let scale = 1.0 - ease * 0.10;
+            let alpha = (1.0 - p * 1.15).clamp(0.0, 1.0);
             draw_handover_actor(
                 outgoing,
                 catalog,
-                DESK_CENTER_X + 72.0 - tremble,
-                ground_y - bob * 0.4,
-                HandoverActorPose::Duel {
-                    facing_right: false,
-                    time,
-                },
-                time,
+                center_x,
+                dy,
+                scale,
+                ease * 3.0,
+                HandoverActorPose::Retire { progress: p },
+                alpha,
             );
-            draw_duel_sparks(DESK_CENTER_X, ground_y - 118.0, time);
         }
-        HandoverPhase::Retreat => {
-            let e = ease_in_out(p);
-            let out_x = lerp(DESK_CENTER_X + 72.0, SCENE_W + 76.0, e);
-            let in_x = lerp(DESK_CENTER_X - 72.0, DESK_CENTER_X - 36.0, e * 0.5);
+        HandoverPhase::Emerge => {
+            // 2. Incoming companion pops smoothly up from behind the keyboard with a gentle organic overshoot!
+            let pop = ease_out_back(p);
+            let dy = (1.0 - pop) * 44.0;
+            let scale = 0.90 + 0.10 * p.min(1.0);
+            let alpha = (p / 0.38).clamp(0.0, 1.0);
             draw_handover_actor(
                 incoming,
                 catalog,
-                in_x,
-                ground_y,
-                HandoverActorPose::Walk {
-                    facing_right: true,
-                    phase: e * 2.5,
-                },
-                time,
-            );
-            draw_handover_actor(
-                outgoing,
-                catalog,
-                out_x,
-                ground_y,
-                HandoverActorPose::Walk {
-                    facing_right: true,
-                    phase: p * 9.0,
-                },
-                time,
+                center_x,
+                dy,
+                scale,
+                0.0,
+                HandoverActorPose::Emerge { progress: p },
+                alpha,
             );
         }
-        HandoverPhase::Settle => {
-            let e = ease_in_out(p);
-            if p < 0.55 {
-                let in_x = lerp(DESK_CENTER_X - 54.0, DESK_CENTER_X, e / 0.55);
-                draw_handover_actor(
-                    incoming,
-                    catalog,
-                    in_x,
-                    ground_y,
-                    HandoverActorPose::Walk {
-                        facing_right: true,
-                        phase: p * 6.0,
-                    },
-                    time,
-                );
+        HandoverPhase::Greet => {
+            // 3. Seated cleanly at center_x (0px jump!), waves paw hello (Row 3) with a soft "喵~" bubble!
+            let wave_env = (p * PI).sin();
+            let v1_tilt = if incoming.sprite_layout == SpriteLayout::CodexV2 {
+                0.0
             } else {
-                draw_handover_actor(
-                    incoming,
-                    catalog,
-                    DESK_CENTER_X,
-                    ground_y,
-                    HandoverActorPose::Settle {
-                        bounce: (1.0 - (p - 0.55) / 0.45) * 0.8,
-                    },
-                    time,
+                wave_env * 4.5
+            };
+            draw_handover_actor(
+                incoming,
+                catalog,
+                center_x,
+                0.0,
+                1.0,
+                v1_tilt,
+                HandoverActorPose::Greet { progress: p },
+                1.0,
+            );
+
+            if wave_env > 0.06 {
+                let txt = if incoming.voice == crate::model::VoiceKind::Cat {
+                    "喵~"
+                } else {
+                    "Hi!"
+                };
+                draw_banter_bubble(
+                    center_x + 68.0,
+                    KB_TOP_Y - 148.0 - p * 14.0,
+                    txt,
+                    (wave_env * 1.6).min(1.0),
                 );
             }
         }
     }
 }
 
-unsafe fn draw_duel_sparks(cx: f64, cy: f64, time: f64) {
-    let pulse = 0.7 + 0.3 * (time * 12.0).sin();
-    rgba(0.96, 0.42, 0.24, 0.9 * pulse).setStroke();
-    for angle in [-55.0_f64, 0.0, 55.0] {
-        let rad = (angle - 90.0).to_radians();
-        let p = NSBezierPath::bezierPath();
-        p.moveToPoint(pt(cx + rad.cos() * 8.0, cy + rad.sin() * 8.0));
-        p.lineToPoint(pt(
-            cx + rad.cos() * (18.0 + 4.0 * pulse),
-            cy + rad.sin() * (18.0 + 4.0 * pulse),
-        ));
-        p.setLineCapStyle(NSLineCapStyle::Round);
-        p.setLineWidth(2.6);
-        p.stroke();
+unsafe fn draw_banter_bubble(cx: f64, cy: f64, text: &str, alpha: f64) {
+    let a = alpha.clamp(0.0, 1.0);
+    if a <= 0.02 {
+        return;
     }
+    let w = 40.0;
+    let h = 22.0;
+    let pill = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(
+        rect(cx - w * 0.5, cy - h * 0.5, w, h),
+        11.0,
+        11.0,
+    );
+    rgba(0.99, 0.99, 0.98, 0.92 * a).setFill();
+    pill.fill();
+    rgba(0.24, 0.22, 0.20, 0.22 * a).setStroke();
+    pill.setLineWidth(1.0);
+    pill.stroke();
+    let col = rgba(0.22, 0.19, 0.17, 0.95 * a);
+    draw_centered_text(text, cx, cy, 11.0, true, &col);
 }
 
 fn sprite_draw_size(sprite: &CachedSprite, max_side: f64) -> (f64, f64) {
@@ -1150,6 +1186,7 @@ unsafe fn draw_custom_companion(
     anim: &AnimationState,
     paused: bool,
     reduced_motion: bool,
+    cat_perspective: bool,
 ) {
     with_cached_sprite(path, layout, |sprite| {
         // Stay completely still and serene when idle (no constant vertical bobbing to distract reading!).
@@ -1158,7 +1195,8 @@ unsafe fn draw_custom_companion(
         } else {
             anim.body_bob * 2.0
         };
-        let cx = DESK_CENTER_X + anim.mouse_blend * 18.0 + anim.gaze_x * 5.0;
+        let lean_dir = if cat_perspective { -18.0 } else { 18.0 };
+        let cx = desk_center_x(cat_perspective) + anim.mouse_blend * lean_dir + anim.gaze_x * 5.0;
         let (draw_w, draw_h) = sprite_draw_size(sprite, 204.0);
         let dest = rect(
             cx - draw_w * 0.5,
@@ -1282,8 +1320,8 @@ unsafe fn draw_custom_companion(
     });
 }
 
-unsafe fn draw_bubbles(anim: &AnimationState, mirrored: bool) {
-    let (mx, my) = mouse_point(anim);
+unsafe fn draw_bubbles(anim: &AnimationState, cat_perspective: bool) {
+    let (mx, my) = mouse_point(anim, cat_perspective);
     for bubble in &anim.bubbles {
         let p = bubble.progress();
         let alpha = bubble.alpha();
@@ -1293,7 +1331,7 @@ unsafe fn draw_bubbles(anim: &AnimationState, mirrored: bool) {
         let (bx, by) = if bubble.over_mouse {
             (mx, my - 30.0 - ease_out_cubic(p) * 34.0)
         } else {
-            let (kx, _) = keyboard_point(bubble.anchor_x, 0.2);
+            let (kx, _) = keyboard_point(bubble.anchor_x, 0.2, cat_perspective);
             (kx, KB_TOP_Y - 12.0 - ease_out_cubic(p) * 56.0)
         };
 
@@ -1319,19 +1357,7 @@ unsafe fn draw_bubbles(anim: &AnimationState, mirrored: bool) {
         pill.stroke();
 
         let text_col = rgba(0.14, 0.14, 0.16, alpha);
-        if mirrored {
-            if let Some(ctx) = NSGraphicsContext::currentContext() {
-                ctx.saveGraphicsState();
-                let t = NSAffineTransform::transform();
-                t.translateXBy_yBy(bx, by);
-                t.scaleXBy_yBy(-1.0, 1.0);
-                t.concat();
-                draw_centered_text(&bubble.label, 0.0, 0.0, 12.0, true, &text_col);
-                ctx.restoreGraphicsState();
-            }
-        } else {
-            draw_centered_text(&bubble.label, bx, by, 12.0, true, &text_col);
-        }
+        draw_centered_text(&bubble.label, bx, by, 12.0, true, &text_col);
     }
 }
 
