@@ -1178,6 +1178,7 @@ pub fn render_preview_suite(dir: &std::path::Path) -> Result<(), String> {
     // 5. Real Direct2D Fluent Windows Settings window screenshots (Tab 0 & Tab 1)
     unsafe {
         if let Ok(sw) = SettingsWindow::new(Some(settings_wnd_proc), &settings, &catalog) {
+            let sw_hwnd = sw.hwnd;
             PREVIEW_CTX.with(|cell| {
                 *cell.borrow_mut() = Some(PreviewSettingsCtx {
                     win: sw,
@@ -1187,7 +1188,7 @@ pub fn render_preview_suite(dir: &std::path::Path) -> Result<(), String> {
             });
             let pump = || {
                 let mut msg = MSG::default();
-                for _ in 0..30 {
+                for _ in 0..40 {
                     if windows::Win32::UI::WindowsAndMessaging::PeekMessageW(
                         &mut msg,
                         None,
@@ -1204,17 +1205,16 @@ pub fn render_preview_suite(dir: &std::path::Path) -> Result<(), String> {
             };
             with_preview(|p| p.win.show());
             pump();
-            with_preview(|p| {
-                let _ = p
-                    .win
-                    .capture_png(&dir.join("win-05-settings-companion.png"));
-                p.win.select_tab(1);
-            });
+            // Capture OUTSIDE `with_preview` so PrintWindow -> WM_PRINTCLIENT can borrow PREVIEW_CTX cleanly!
+            let _ = SettingsWindow::capture_hwnd_png(
+                sw_hwnd,
+                &dir.join("win-05-settings-companion.png"),
+            );
+            with_preview(|p| p.win.select_tab(1));
             pump();
-            with_preview(|p| {
-                let _ = p.win.capture_png(&dir.join("win-06-settings-input.png"));
-                p.win.destroy();
-            });
+            let _ =
+                SettingsWindow::capture_hwnd_png(sw_hwnd, &dir.join("win-06-settings-input.png"));
+            with_preview(|p| p.win.destroy());
             PREVIEW_CTX.with(|cell| {
                 *cell.borrow_mut() = None;
             });

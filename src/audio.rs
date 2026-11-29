@@ -14,8 +14,10 @@ pub fn cat_meow_wav_44k() -> Vec<u8> {
         return synthesize_handover_wav("soft-chime");
     }
     let src: Vec<f64> = CAT_MEOW_WAV[44..]
-        .chunks_exact(2)
-        .map(|c| i16::from_le_bytes([c[0], c[1]]) as f64 / 32_768.0)
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&[lo, hi]| i16::from_le_bytes([lo, hi]) as f64 / 32_768.0)
         .collect();
     // Source is 22,050 Hz -> 2x linear interpolation to 44,100 Hz.
     let mut out = Vec::with_capacity(src.len() * 2);

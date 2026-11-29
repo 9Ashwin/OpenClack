@@ -44,10 +44,9 @@ use windows::{
             },
             Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
             Gdi::{
-                BitBlt, CreateFontW, CreateSolidBrush, DeleteObject, InvalidateRect, RedrawWindow,
-                SetBkColor, SetBkMode, SetTextColor, CLEARTYPE_QUALITY, DEFAULT_CHARSET, HBRUSH,
-                HDC, HFONT, OPAQUE, OUT_DEFAULT_PRECIS, RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE,
-                RDW_UPDATENOW, SRCCOPY,
+                BitBlt, CreateFontW, CreateSolidBrush, DeleteObject, InvalidateRect, SetBkColor,
+                SetBkMode, SetTextColor, CLEARTYPE_QUALITY, DEFAULT_CHARSET, HBRUSH, HDC, HFONT,
+                OPAQUE, OUT_DEFAULT_PRECIS, SRCCOPY,
             },
         },
         UI::{
@@ -65,7 +64,8 @@ use windows::{
                 CS_HREDRAW, CS_VREDRAW, ES_AUTOHSCROLL, HICON, HMENU, ICON_BIG, ICON_SMALL,
                 IDC_ARROW, IDC_HAND, SWP_NOZORDER, SW_HIDE, SW_SHOW, WINDOW_EX_STYLE, WINDOW_STYLE,
                 WM_SETFONT, WM_SETICON, WNDCLASSW, WNDPROC, WS_BORDER, WS_CAPTION, WS_CHILD,
-                WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+                WS_CLIPCHILDREN, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
+                WS_VSCROLL,
             },
         },
     },
@@ -234,7 +234,7 @@ impl SettingsWindow {
         } else {
             "OpenClack 设置"
         };
-        let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+        let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
         let hwnd = CreateWindowExW(
             WINDOW_EX_STYLE(0),
             PCWSTR(cls.as_ptr()),
@@ -604,12 +604,8 @@ impl SettingsWindow {
     }
 
     pub unsafe fn request_repaint(&self) {
-        let _ = RedrawWindow(
-            self.hwnd,
-            None,
-            None,
-            RDW_ERASE | RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW,
-        );
+        // Post WM_PAINT asynchronously so we never re-enter RefCell borrows synchronously.
+        let _ = InvalidateRect(self.hwnd, None, false);
     }
 
     pub unsafe fn show(&self) {
@@ -764,15 +760,15 @@ impl SettingsWindow {
         let _ = BitBlt(dst_hdc, 0, 0, w, h, surf.hdc, 0, 0, SRCCOPY);
     }
 
-    /// Capture an offscreen PNG screenshot of this live Direct2D + Win32 Settings window (for CI QA).
-    pub unsafe fn capture_png(&self, path: &Path) -> Result<(), String> {
+    /// Capture an offscreen PNG screenshot of a live Settings HWND (call outside RefCell borrows!).
+    pub unsafe fn capture_hwnd_png(hwnd: HWND, path: &Path) -> Result<(), String> {
         let mut rc = RECT::default();
-        GetWindowRect(self.hwnd, &mut rc).map_err(|e| format!("GetWindowRect: {e}"))?;
+        GetWindowRect(hwnd, &mut rc).map_err(|e| format!("GetWindowRect: {e}"))?;
         let w = (rc.right - rc.left).max(1);
         let h = (rc.bottom - rc.top).max(1);
         let surf = LayeredSurface::new(w, h)?;
         let _ = windows::Win32::Storage::Xps::PrintWindow(
-            self.hwnd,
+            hwnd,
             surf.hdc,
             windows::Win32::Storage::Xps::PRINT_WINDOW_FLAGS(2), // PW_RENDERFULLCONTENT
         );

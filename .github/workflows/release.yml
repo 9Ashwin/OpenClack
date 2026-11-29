@@ -87,17 +87,37 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="${GITHUB_REF#refs/tags/}"
+          cat > release-notes.md <<'NOTES'
+          ## 不同系统该下载哪个安装包？
+
+          | 你的系统 / 芯片 | 下载文件 | 使用方式 |
+          | --- | --- | --- |
+          | **macOS 13+（Apple Silicon M 系列 & Intel 通用）** | **`OpenClack-macOS-Universal.dmg`** | 双击打开，将 `OpenClack.app` 拖入 `Applications`，首次按引导授权「输入监控」即可（同一包原生支持 M 芯片与 Intel Mac） |
+          | **Windows 10 / 11（64 位，推荐绿色单文件）** | **`OpenClack-Windows-x64.exe`** | 绿色便携版，双击直接运行，无需安装与管理员权限；右键桌宠或右下角托盘图标打开设置 |
+          | **Windows 10 / 11（64 位，ZIP 压缩包）** | **`OpenClack-Windows-x64.zip`** | 内含同一个 `OpenClack-Windows-x64.exe` 与 `LICENSE`，适合浏览器直接下载 `.exe` 被拦截时使用 |
+
+          ## 本次更新亮点
+          - **正式支持 Windows 10/11 原生版**：纯 Rust + Win32 + Direct2D + DirectWrite + WinMM + Raw Input（零 Electron / 零 WebView），配套现代 Fluent 卡片式 4 页设置界面（含实时猫咪预览、胶囊开关、自定义滑块与系统托盘菜单）。
+          - **正式支持 macOS Universal 通用版**：单个 `.dmg` 原生同时支持 Apple Silicon（`arm64`）与 Intel Mac（`x86_64`）。
+          - **更自然克制的动作手感**：
+            - 打字改为 2 帧一拍的干脆轻拍节奏（按一下键只拍一下，连续打字则平滑连贯走完 6 帧），移除人造横向抖动与图片旋转；
+            - 解除 Codex Pets V1（如月薪猫、咕嘎等）动作行限制，V1 / V2 统一完整映射打字、左右中键点击、休眠打盹与**拖动拎起**原生动作，同时保留 V2 16 方向转头看鼠标。
+          - **换班音效精简**：默认内置单声呆萌喵叫，去除多余双喵拌嘴选项。
+
+          > 创意灵感源自 [Chingyim/Clack-Clack](https://github.com/Chingyim/Clack-Clack)，社区伙伴图集按需从 [codex-pets.net](https://codex-pets.net/) 加载（版权归各原作者所有）。
+          NOTES
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" \
               artifacts/openclack-macos-universal/OpenClack-macOS-Universal.dmg \
               artifacts/openclack-windows-x64/OpenClack-Windows-x64.exe \
               artifacts/openclack-windows-x64/OpenClack-Windows-x64.zip \
               --clobber
+            gh release edit "$TAG" --title "OpenClack $TAG（macOS 通用版 + Windows 原生版）" --notes-file release-notes.md
           else
             gh release create "$TAG" \
               artifacts/openclack-macos-universal/OpenClack-macOS-Universal.dmg \
               artifacts/openclack-windows-x64/OpenClack-Windows-x64.exe \
               artifacts/openclack-windows-x64/OpenClack-Windows-x64.zip \
-              --title "OpenClack $TAG" \
-              --generate-notes
+              --title "OpenClack $TAG（macOS 通用版 + Windows 原生版）" \
+              --notes-file release-notes.md
           fi
