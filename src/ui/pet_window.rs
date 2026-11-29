@@ -74,6 +74,9 @@ define_class!(
                 mouse.y - self.ivars().drag_offset_y.get(),
             );
             win.setFrameOrigin(new_origin);
+            with_state(|state| {
+                state.anim.set_dragging(true);
+            });
         }
 
         #[unsafe(method(mouseUp:))]
@@ -86,11 +89,13 @@ define_class!(
             };
             let origin = win.frame().origin;
             with_state(|state| {
+                state.anim.set_dragging(false);
                 state.settings.position = Some(crate::model::WindowPosition {
                     x: origin.x,
                     y: origin.y,
                 });
                 state.save_settings();
+                state.pet.request_redraw();
             });
         }
     }

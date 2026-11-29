@@ -1,18 +1,25 @@
-//! macOS system boundary: global CGEventTap listener, permissions, secure input, fullscreen, login item.
-use crate::{animation::MouseButton, model::BUNDLE_ID};
-use std::{
-    ffi::c_void,
-    fs,
-    path::{Path, PathBuf},
-    process::Command,
-    sync::mpsc::Sender,
-};
+//! OS system boundary: global read-only keyboard/mouse listener, permissions, fullscreen detection, login item.
+use crate::animation::MouseButton;
+#[cfg(target_os = "macos")]
+use crate::model::BUNDLE_ID;
+#[cfg(target_os = "macos")]
+use std::{ffi::c_void, path::PathBuf, process::Command};
+use std::{fs, path::Path, sync::mpsc::Sender};
 
 #[derive(Debug, Clone)]
 pub enum InputEvent {
-    KeyDown { keycode: u16, autorepeat: bool },
-    MouseMove { x: f64, y: f64 },
-    MouseClick { button: MouseButton },
+    KeyDown {
+        keycode: u16,
+        autorepeat: bool,
+    },
+    MouseMove {
+        x: f64,
+        y: f64,
+    },
+    MouseClick {
+        button: MouseButton,
+    },
+    #[allow(dead_code)]
     TapDisabled,
 }
 
@@ -304,6 +311,7 @@ mod mac {
 #[cfg(target_os = "macos")]
 pub use mac::*;
 
+#[cfg(target_os = "macos")]
 pub fn launch_agent_path() -> PathBuf {
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
     PathBuf::from(home)
@@ -312,6 +320,7 @@ pub fn launch_agent_path() -> PathBuf {
         .join(format!("{BUNDLE_ID}.plist"))
 }
 
+#[cfg(target_os = "macos")]
 pub fn set_launch_at_login(enabled: bool) -> Result<(), String> {
     let plist_path = launch_agent_path();
     if !enabled {
@@ -347,3 +356,424 @@ pub fn set_launch_at_login(enabled: bool) -> Result<(), String> {
         .output();
     Ok(())
 }
+
+#[cfg(target_os = "windows")]
+mod win {
+    use super::*;
+    use crate::keymap::{win_scancode_to_keycode, win_vk_to_keycode};
+    use std::{
+        cell::RefCell,
+        collections::HashSet,
+        sync::{
+            atomic::{AtomicU32, Ordering},
+            Arc,
+        },
+        thread,
+    };
+    use windows::{
+        core::{PCWSTR, PWSTR},
+        Win32::{
+            Foundation::{
+                CloseHandle, GlobalFree, HGLOBAL, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
+            },
+            Graphics::Gdi::{
+                GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+            },
+            System::{
+                DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData},
+                LibraryLoader::GetModuleHandleW,
+                Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE},
+                Registry::{
+                    RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW, HKEY,
+                    HKEY_CURRENT_USER, KEY_SET_VALUE, REG_SZ,
+                },
+                Threading::{
+                    GetCurrentThreadId, OpenProcess, QueryFullProcessImageNameW,
+                    PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+                },
+            },
+            UI::{
+                Input::{
+                    GetRawInputData, RegisterRawInputDevices, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE,
+                    RAWINPUTHEADER, RIDEV_INPUTSINK, RID_INPUT, RIM_TYPEKEYBOARD, RIM_TYPEMOUSE,
+                },
+                Shell::ShellExecuteW,
+                WindowsAndMessaging::{
+                    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetCursorPos,
+                    GetForegroundWindow, GetMessageW, GetWindowRect, GetWindowThreadProcessId,
+                    PostThreadMessageW, RegisterClassW, TranslateMessage, HWND_MESSAGE, MSG,
+                    RI_KEY_BREAK, RI_KEY_E0, RI_MOUSE_LEFT_BUTTON_DOWN,
+                    RI_MOUSE_MIDDLE_BUTTON_DOWN, RI_MOUSE_RIGHT_BUTTON_DOWN, SW_SHOWNORMAL,
+                    WINDOW_EX_STYLE, WINDOW_STYLE, WM_INPUT, WM_QUIT, WNDCLASSW,
+                },
+            },
+        },
+    };
+
+    const CF_UNICODETEXT: u32 = 13;
+
+    pub fn to_wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    thread_local! {
+        static RAW_TX: RefCell<Option<Sender<InputEvent>>> = const { RefCell::new(None) };
+        static HELD_KEYS: RefCell<HashSet<u16>> = RefCell::new(HashSet::new());
+        static LAST_CURSOR: RefCell<Option<(i32, i32)>> = const { RefCell::new(None) };
+    }
+
+    unsafe extern "system" fn raw_wnd_proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        if msg == WM_INPUT {
+            handle_raw_input(HRAWINPUT(lparam.0 as *mut core::ffi::c_void));
+            return LRESULT(0);
+        }
+        DefWindowProcW(hwnd, msg, wparam, lparam)
+    }
+
+    unsafe fn handle_raw_input(hraw: HRAWINPUT) {
+        let mut size: u32 = 0;
+        let hdr_sz = std::mem::size_of::<RAWINPUTHEADER>() as u32;
+        if GetRawInputData(hraw, RID_INPUT, None, &mut size, hdr_sz) != 0 || size == 0 {
+            return;
+        }
+        let mut buf = vec![0u8; size as usize];
+        if GetRawInputData(
+            hraw,
+            RID_INPUT,
+            Some(buf.as_mut_ptr() as *mut core::ffi::c_void),
+            &mut size,
+            hdr_sz,
+        ) == u32::MAX
+        {
+            return;
+        }
+        let raw = &*(buf.as_ptr() as *const RAWINPUT);
+        let rtype = raw.header.dwType;
+
+        if rtype == RIM_TYPEKEYBOARD.0 {
+            let kb = raw.data.keyboard;
+            let flags = kb.Flags as u32;
+            let is_break = (flags & RI_KEY_BREAK) != 0;
+            let is_e0 = (flags & RI_KEY_E0) != 0;
+            let keycode =
+                win_scancode_to_keycode(kb.MakeCode, is_e0).or_else(|| win_vk_to_keycode(kb.VKey));
+            if let Some(code) = keycode {
+                if is_break {
+                    HELD_KEYS.with(|s| {
+                        s.borrow_mut().remove(&code);
+                    });
+                } else {
+                    let autorepeat = HELD_KEYS.with(|s| !s.borrow_mut().insert(code));
+                    RAW_TX.with(|cell| {
+                        if let Some(tx) = cell.borrow().as_ref() {
+                            let _ = tx.send(InputEvent::KeyDown {
+                                keycode: code,
+                                autorepeat,
+                            });
+                        }
+                    });
+                }
+            }
+        } else if rtype == RIM_TYPEMOUSE.0 {
+            let m = raw.data.mouse;
+            let btn_flags = m.Anonymous.Anonymous.usButtonFlags as u32;
+            RAW_TX.with(|cell| {
+                let borrow = cell.borrow();
+                let Some(tx) = borrow.as_ref() else {
+                    return;
+                };
+                if (btn_flags & RI_MOUSE_LEFT_BUTTON_DOWN) != 0 {
+                    let _ = tx.send(InputEvent::MouseClick {
+                        button: MouseButton::Left,
+                    });
+                }
+                if (btn_flags & RI_MOUSE_RIGHT_BUTTON_DOWN) != 0 {
+                    let _ = tx.send(InputEvent::MouseClick {
+                        button: MouseButton::Right,
+                    });
+                }
+                if (btn_flags & RI_MOUSE_MIDDLE_BUTTON_DOWN) != 0 {
+                    let _ = tx.send(InputEvent::MouseClick {
+                        button: MouseButton::Middle,
+                    });
+                }
+                if m.lLastX != 0 || m.lLastY != 0 {
+                    let mut pt = POINT::default();
+                    if GetCursorPos(&mut pt).is_ok() {
+                        let moved = LAST_CURSOR.with(|c| {
+                            let mut cur = c.borrow_mut();
+                            let prev = *cur;
+                            *cur = Some((pt.x, pt.y));
+                            prev != Some((pt.x, pt.y))
+                        });
+                        if moved {
+                            let _ = tx.send(InputEvent::MouseMove {
+                                x: pt.x as f64,
+                                y: pt.y as f64,
+                            });
+                        }
+                    }
+                }
+            });
+        }
+    }
+
+    pub struct InputListener {
+        thread_id: Arc<AtomicU32>,
+    }
+
+    impl InputListener {
+        pub fn start(tx: Sender<InputEvent>) -> Option<Self> {
+            let thread_id = Arc::new(AtomicU32::new(0));
+            let tid_clone = Arc::clone(&thread_id);
+            let (ready_tx, ready_rx) = std::sync::mpsc::channel::<bool>();
+
+            let _ = thread::Builder::new()
+                .name("openclack-rawinput".into())
+                .spawn(move || unsafe {
+                    tid_clone.store(GetCurrentThreadId(), Ordering::SeqCst);
+                    let hinst = GetModuleHandleW(None).unwrap_or_default();
+                    let cls_name = to_wide("OpenClackRawInputSink");
+                    let wc = WNDCLASSW {
+                        lpfnWndProc: Some(raw_wnd_proc),
+                        hInstance: hinst.into(),
+                        lpszClassName: PCWSTR(cls_name.as_ptr()),
+                        ..Default::default()
+                    };
+                    let _ = RegisterClassW(&wc);
+                    let hwnd = match CreateWindowExW(
+                        WINDOW_EX_STYLE(0),
+                        PCWSTR(cls_name.as_ptr()),
+                        PCWSTR::null(),
+                        WINDOW_STYLE(0),
+                        0,
+                        0,
+                        0,
+                        0,
+                        HWND_MESSAGE,
+                        None,
+                        hinst,
+                        None,
+                    ) {
+                        Ok(h) => h,
+                        Err(_) => {
+                            let _ = ready_tx.send(false);
+                            return;
+                        }
+                    };
+
+                    let devices = [
+                        RAWINPUTDEVICE {
+                            usUsagePage: 0x01, // Generic Desktop
+                            usUsage: 0x06,     // Keyboard
+                            dwFlags: RIDEV_INPUTSINK,
+                            hwndTarget: hwnd,
+                        },
+                        RAWINPUTDEVICE {
+                            usUsagePage: 0x01, // Generic Desktop
+                            usUsage: 0x02,     // Mouse
+                            dwFlags: RIDEV_INPUTSINK,
+                            hwndTarget: hwnd,
+                        },
+                    ];
+                    if RegisterRawInputDevices(
+                        &devices,
+                        std::mem::size_of::<RAWINPUTDEVICE>() as u32,
+                    )
+                    .is_err()
+                    {
+                        let _ = ready_tx.send(false);
+                        return;
+                    }
+
+                    RAW_TX.with(|cell| *cell.borrow_mut() = Some(tx));
+                    let _ = ready_tx.send(true);
+
+                    let mut msg = MSG::default();
+                    while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                        let _ = TranslateMessage(&msg);
+                        DispatchMessageW(&msg);
+                    }
+                    RAW_TX.with(|cell| *cell.borrow_mut() = None);
+                });
+
+            if ready_rx.recv().unwrap_or(false) {
+                Some(Self { thread_id })
+            } else {
+                None
+            }
+        }
+    }
+
+    impl Drop for InputListener {
+        fn drop(&mut self) {
+            let tid = self.thread_id.load(Ordering::SeqCst);
+            if tid != 0 {
+                unsafe {
+                    let _ = PostThreadMessageW(tid, WM_QUIT, WPARAM(0), LPARAM(0));
+                }
+            }
+        }
+    }
+
+    pub fn open_url(url: &str) {
+        let verb = to_wide("open");
+        let target = to_wide(url);
+        unsafe {
+            let _ = ShellExecuteW(
+                None,
+                PCWSTR(verb.as_ptr()),
+                PCWSTR(target.as_ptr()),
+                PCWSTR::null(),
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            );
+        }
+    }
+
+    pub fn open_path(path: &Path) {
+        let _ = fs::create_dir_all(path);
+        let verb = to_wide("open");
+        let target = to_wide(&path.to_string_lossy());
+        unsafe {
+            let _ = ShellExecuteW(
+                None,
+                PCWSTR(verb.as_ptr()),
+                PCWSTR(target.as_ptr()),
+                PCWSTR::null(),
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            );
+        }
+    }
+
+    pub fn copy_to_clipboard(text: &str) {
+        let wide = to_wide(text);
+        let byte_len = wide.len() * 2;
+        unsafe {
+            if OpenClipboard(None).is_err() {
+                return;
+            }
+            let _ = EmptyClipboard();
+            if let Ok(hmem) = GlobalAlloc(GMEM_MOVEABLE, byte_len) {
+                let ptr = GlobalLock(hmem) as *mut u16;
+                if !ptr.is_null() {
+                    std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr, wide.len());
+                    let _ = GlobalUnlock(hmem);
+                    if SetClipboardData(CF_UNICODETEXT, windows::Win32::Foundation::HANDLE(hmem.0))
+                        .is_err()
+                    {
+                        let _ = GlobalFree(HGLOBAL(hmem.0));
+                    }
+                } else {
+                    let _ = GlobalFree(HGLOBAL(hmem.0));
+                }
+            }
+            let _ = CloseClipboard();
+        }
+    }
+
+    pub fn set_launch_at_login(enabled: bool) -> Result<(), String> {
+        let subkey = to_wide("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+        let val_name = to_wide("OpenClack");
+        unsafe {
+            let mut hkey = HKEY::default();
+            RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                PCWSTR(subkey.as_ptr()),
+                0,
+                KEY_SET_VALUE,
+                &mut hkey,
+            )
+            .ok()
+            .map_err(|e| format!("打开注册表启动项失败：{e}"))?;
+
+            let res = if !enabled {
+                let _ = RegDeleteValueW(hkey, PCWSTR(val_name.as_ptr()));
+                Ok(())
+            } else {
+                let exe = std::env::current_exe()
+                    .map(|p| format!("\"{}\"", p.to_string_lossy()))
+                    .map_err(|e| format!("定位可执行文件失败：{e}"))?;
+                let wide = to_wide(&exe);
+                let bytes = std::slice::from_raw_parts(wide.as_ptr() as *const u8, wide.len() * 2);
+                RegSetValueExW(hkey, PCWSTR(val_name.as_ptr()), 0, REG_SZ, Some(bytes))
+                    .ok()
+                    .map_err(|e| format!("写入注册表启动项失败：{e}"))
+            };
+            let _ = RegCloseKey(hkey);
+            res
+        }
+    }
+
+    pub fn frontmost_target_is_fullscreen(target_ids: &[String]) -> bool {
+        if target_ids.is_empty() {
+            return false;
+        }
+        unsafe {
+            let fg = GetForegroundWindow();
+            if fg.0.is_null() {
+                return false;
+            }
+            let mut pid: u32 = 0;
+            GetWindowThreadProcessId(fg, Some(&mut pid));
+            if pid == 0 {
+                return false;
+            }
+            let Ok(proc_h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+                return false;
+            };
+            let mut buf = vec![0u16; 1024];
+            let mut len = buf.len() as u32;
+            let ok = QueryFullProcessImageNameW(
+                proc_h,
+                PROCESS_NAME_WIN32,
+                PWSTR(buf.as_mut_ptr()),
+                &mut len,
+            )
+            .is_ok();
+            let _ = CloseHandle(proc_h);
+            if !ok {
+                return false;
+            }
+            let exe_path = String::from_utf16_lossy(&buf[..len as usize]);
+            let exe_name = Path::new(&exe_path)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let matched = target_ids.iter().any(|t| {
+                let tl = t.to_ascii_lowercase();
+                tl == exe_name || tl == exe_path.to_ascii_lowercase()
+            });
+            if !matched {
+                return false;
+            }
+            let mut wr = RECT::default();
+            if GetWindowRect(fg, &mut wr).is_err() {
+                return false;
+            }
+            let mon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
+            let mut mi = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            if !GetMonitorInfoW(mon, &mut mi).as_bool() {
+                return false;
+            }
+            let mr = mi.rcMonitor;
+            wr.left <= mr.left + 2
+                && wr.top <= mr.top + 2
+                && wr.right >= mr.right - 2
+                && wr.bottom >= mr.bottom - 2
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+pub use win::*;

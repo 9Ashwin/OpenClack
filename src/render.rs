@@ -4,7 +4,10 @@
 //! left/right/middle button highlights, floating key bubbles, and companion-matched menu bar icon.
 
 use crate::{
-    animation::{AnimationState, HandoverPhase, MouseButton, SpriteClipKind},
+    animation::{
+        AnimationState, HandoverPhase, MouseButton, SpriteClipKind, CLICK_LEFT_CLIP_FPS,
+        CLICK_MIDDLE_CLIP_FPS, CLICK_RIGHT_CLIP_FPS, TYPING_CLIP_FPS,
+    },
     keymap::{KEYBOARD_ROWS, KEYBOARD_UNITS_W, KEYS},
     model::{
         codex_look_frame, CatTheme, Catalog, KeyboardPalette, KeyboardStyle, Rgb, Settings,
@@ -288,11 +291,7 @@ unsafe fn draw_mouse(
     t.translateXBy_yBy(mx, my);
     // User view: upright mouse tilted slightly toward right hand.
     // Companion view: 180° rotated facing the cat on the cat's right (viewer's left) so Left/Right buttons match cat's hands!
-    let angle = if cat_perspective {
-        172.0 + anim.mouse_x * 14.0
-    } else {
-        8.0 + anim.mouse_x * 14.0
-    };
+    let angle = if cat_perspective { 172.0 } else { 8.0 };
     t.rotateByDegrees(angle);
     t.concat();
 
@@ -1189,27 +1188,22 @@ unsafe fn draw_custom_companion(
     cat_perspective: bool,
 ) {
     with_cached_sprite(path, layout, |sprite| {
-        // Stay completely still and serene when idle (no constant vertical bobbing to distract reading!).
-        let bob = if reduced_motion {
-            0.0
-        } else {
-            anim.body_bob * 2.0
-        };
-        let lean_dir = if cat_perspective { -18.0 } else { 18.0 };
-        let cx = desk_center_x(cat_perspective) + anim.mouse_blend * lean_dir + anim.gaze_x * 5.0;
+        // Stay completely grounded behind the desk (zero artificial sliding, bouncing, or rotation).
+        let cx = desk_center_x(cat_perspective);
         let (draw_w, draw_h) = sprite_draw_size(sprite, 204.0);
-        let dest = rect(
-            cx - draw_w * 0.5,
-            KB_TOP_Y - draw_h + 20.0 + bob,
-            draw_w,
-            draw_h,
-        );
+        let dest = rect(cx - draw_w * 0.5, KB_TOP_Y - draw_h + 20.0, draw_w, draw_h);
 
         let src_rect = match sprite.layout {
-            SpriteLayout::CodexV2 => {
-                // Standardized V2 11-row choreography: serene idle, grounded typing, calm clicks, 16-dir look.
+            SpriteLayout::CodexV1 | SpriteLayout::CodexV2 => {
+                // Full native Codex Pets row mapping (shared by BOTH V1 9-row and V2 11-row sheets!):
+                // Row 0 idle/blink, Row 3 left-click, Row 4 drag/lift, Row 5 sleep/nap,
+                // Row 6 6-frame typing, Row 7 6-frame right-click, Row 8 6-frame middle-click,
+                // Rows 9-10 (V2) 16-direction head-turn cursor tracking.
                 let napping = paused || anim.idle_seconds >= 60.0;
-                let picked = if napping {
+                let picked = if anim.is_dragging {
+                    let lift_col = 1 + ((anim.drag_time * 3.6) as usize % 3);
+                    sprite.pick_cell(4, lift_col)
+                } else if napping {
                     let nap_elapsed = if paused {
                         2.0
                     } else {
@@ -1224,27 +1218,32 @@ unsafe fn draw_custom_companion(
                 } else {
                     match anim.sprite_clip {
                         SpriteClipKind::ClickLeft => {
-                            let frame = ((anim.sprite_clip_time * 5.0) as usize).min(3);
+                            let frame =
+                                ((anim.sprite_clip_time * CLICK_LEFT_CLIP_FPS) as usize).min(3);
                             sprite.pick_cell(3, frame)
                         }
                         SpriteClipKind::ClickRight => {
-                            let frame = ((anim.sprite_clip_time * 5.0) as usize).min(3);
+                            let frame =
+                                ((anim.sprite_clip_time * CLICK_RIGHT_CLIP_FPS) as usize).min(5);
                             sprite
                                 .pick_cell(7, frame)
                                 .or_else(|| sprite.pick_cell(3, frame))
                         }
                         SpriteClipKind::ClickMiddle => {
-                            let frame = ((anim.sprite_clip_time * 5.5) as usize).min(4);
-                            sprite.pick_cell(4, frame)
+                            let frame =
+                                ((anim.sprite_clip_time * CLICK_MIDDLE_CLIP_FPS) as usize).min(5);
+                            sprite
+                                .pick_cell(8, frame)
+                                .or_else(|| sprite.pick_cell(4, frame))
                         }
                         SpriteClipKind::Typing => {
-                            let frame = ((anim.sprite_clip_time * 4.2) as usize) % 4;
+                            let frame = ((anim.sprite_clip_time * TYPING_CLIP_FPS) as usize).min(5);
                             sprite
                                 .pick_cell(6, frame)
                                 .or_else(|| sprite.pick_cell(3, frame))
                         }
                         SpriteClipKind::Idle => {
-                            if anim.mouse_blend > 0.22 {
+                            if sprite.layout == SpriteLayout::CodexV2 && anim.mouse_blend > 0.22 {
                                 codex_look_frame(anim.smooth_cursor_dx, anim.smooth_cursor_dy)
                                     .filter(|&(r, c)| sprite.has_exact_cell(r, c))
                                     .or_else(|| sprite.pick_cell(0, 0))
@@ -1263,58 +1262,8 @@ unsafe fn draw_custom_companion(
                     .map(|(r, c)| sprite.cell_src_rect(r, c))
                     .unwrap_or(NSRect::ZERO)
             }
-            SpriteLayout::CodexV1 => {
-                // Safe unified V1 profile: keeps community V1 pets gracefully facing forward & seated
-                // (never triggers inconsistent back-facing or flipping frames in V1 rows 6/7/8).
-                let napping = paused || anim.idle_seconds >= 60.0;
-                let picked = if napping {
-                    sprite.pick_cell(5, 3).or_else(|| sprite.pick_cell(0, 0))
-                } else {
-                    match anim.sprite_clip {
-                        SpriteClipKind::Typing => {
-                            let frame = ((anim.sprite_clip_time * 3.8) as usize) % 2;
-                            sprite.pick_cell(0, frame)
-                        }
-                        SpriteClipKind::ClickLeft
-                        | SpriteClipKind::ClickRight
-                        | SpriteClipKind::ClickMiddle => {
-                            let frame = ((anim.sprite_clip_time * 4.0) as usize).min(1);
-                            sprite.pick_cell(0, frame)
-                        }
-                        SpriteClipKind::Idle => {
-                            let blink_frame = if !reduced_motion && anim.blink_amount > 0.45 {
-                                1
-                            } else {
-                                0
-                            };
-                            sprite.pick_cell(0, blink_frame)
-                        }
-                    }
-                };
-                picked
-                    .map(|(r, c)| sprite.cell_src_rect(r, c))
-                    .unwrap_or(NSRect::ZERO)
-            }
             SpriteLayout::Static => NSRect::ZERO,
         };
-
-        // Apply subtle graceful gaze tilt for Static & V1 images (V2 already has 16 native look frames!).
-        if sprite.layout != SpriteLayout::CodexV2 && anim.mouse_blend > 0.18 && !reduced_motion {
-            if let Some(ctx) = NSGraphicsContext::currentContext() {
-                ctx.saveGraphicsState();
-                let t = NSAffineTransform::transform();
-                t.translateXBy_yBy(dest.origin.x + draw_w * 0.5, dest.origin.y + draw_h * 0.5);
-                t.rotateByDegrees(anim.gaze_x * 6.5);
-                t.concat();
-                draw_image_upright(
-                    &sprite.image,
-                    rect(-draw_w * 0.5, -draw_h * 0.5, draw_w, draw_h),
-                    src_rect,
-                );
-                ctx.restoreGraphicsState();
-                return;
-            }
-        }
 
         draw_image_upright(&sprite.image, dest, src_rect);
     });

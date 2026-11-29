@@ -5,26 +5,26 @@
 <div align="center">
   <img src="./assets/app-icon.png" alt="OpenClack" width="96" height="96" />
   <h1>OpenClack</h1>
-  <p><strong>Native macOS Keyboard & Mouse Synced Desktop Companion</strong><br/>
-  Pure Rust + AppKit · Real-time Typing & Left/Right Click Sync · Realistic Cats & Codex Pets Ecosystem · Handover Duel & Multi-Voice Audio</p>
+  <p><strong>Lightweight Native macOS & Windows Keyboard & Mouse Synced Desktop Companion</strong><br/>
+  100% Native Rust (macOS AppKit · Windows Win32 + Direct2D) · Real-time Key & Click Sync · Realistic Cats & Codex Pets Ecosystem</p>
   <p>
-    <img src="https://img.shields.io/badge/macOS-13%2B_Apple_Silicon-18181B?style=flat-square&logo=apple&logoColor=white" alt="macOS 13+" />
-    <img src="https://img.shields.io/badge/Rust-Native_AppKit-DEA584?style=flat-square&logo=rust&logoColor=18181B" alt="Rust Native AppKit" />
-    <img src="https://img.shields.io/badge/Binary-~895KB-16A34A?style=flat-square" alt="Binary Size" />
+    <img src="https://img.shields.io/badge/macOS-13%2B_Universal_(Apple_Silicon_%26_Intel)-18181B?style=flat-square&logo=apple&logoColor=white" alt="macOS 13+ Universal" />
+    <img src="https://img.shields.io/badge/Windows-10%2F11_x64-0078D4?style=flat-square&logo=windows&logoColor=white" alt="Windows 10/11" />
+    <img src="https://img.shields.io/badge/Rust-100%25_Native-DEA584?style=flat-square&logo=rust&logoColor=18181B" alt="Rust Native" />
     <img src="https://img.shields.io/badge/License-MIT-2563EB?style=flat-square" alt="MIT License" />
   </p>
   <p>
-    <a href="https://github.com/9Ashwin/OpenClack/releases">Download Release (.dmg)</a> · <a href="https://github.com/9Ashwin/OpenClack/releases/latest/download/OpenClack-demo.mp4">1080p Demo Video (with Audio)</a> · <a href="https://codex-pets.net/">Codex Pets Gallery ↗</a>
+    <a href="https://github.com/9Ashwin/OpenClack/releases">Download Release (macOS .dmg / Windows .exe)</a> · <a href="https://codex-pets.net/">Codex Pets Gallery ↗</a>
   </p>
 </div>
 
 <p align="center">
-  <img src="./docs/images/demo-preview.gif" alt="OpenClack live typing, mouse click sync, and handover duel demo" width="760" />
+  <img src="./docs/images/demo-preview.gif" alt="OpenClack realistic gray tuxedo cat typing and mouse click sync demo" width="680" />
   <br/>
-  <sub>▲ <strong>Rendered directly by the OpenClack engine</strong>: realistic cats typing with floating key bubbles · 16-direction cursor tracking & left/right click highlights · two-companion handover duel with palette cross-fade · custom RGB keyboard (<a href="https://github.com/9Ashwin/OpenClack/releases/latest/download/OpenClack-demo.mp4">Watch full 1080p MP4 with audio</a>)</sub>
+  <sub>▲ Fluffy Gray Tuxedo · Real-time typing & key bubbles · 16-direction cursor tracking · Left/Right click highlights</sub>
 </p>
 
-> **Why OpenClack?** — Built with pure Rust + native macOS AppKit (zero Electron, zero WebView), OpenClack pairs lively companionship with calm focus: defaults to a natural **user-facing desk perspective** (upright keyboard + right-hand mouse, with 1-click flip to companion view), tracks your cursor across 16 directions, plays a crisp duck-out & paw-wave handover when switching companions, and rests quietly still with minimal CPU whenever your hands are off the desk.
+> **Why OpenClack?** — Built with 100% native Rust (macOS AppKit & Windows Win32/Direct2D — zero Electron, zero WebView), OpenClack pairs lively companionship with calm focus: defaults to a natural **user-facing desk perspective** (upright keyboard + right-hand mouse, with 1-click flip to companion view), plays calm complete-cycle animations so fast typing never feels frantic, tracks your cursor across 16 directions, plays a crisp duck-out & paw-wave handover when switching companions, and rests quietly still with minimal CPU whenever your hands are off the desk.
 
 ---
 
@@ -50,43 +50,69 @@
 | :---: | :---: |
 | <img src="./docs/images/03-golden-typing.png" alt="Golden Shaded adaptive keyboard" width="100%" /> | <img src="./docs/images/05-ragdoll-rgb.png" alt="Ragdoll RGB keyboard" width="100%" /> |
 
-### 3. Apple Frosted-Glass Settings & Pet Right-Click Menu
-- Native `NSVisualEffectView` sidebar with 4 focused tabs (**Companion & Look · Input & Sound · Window & Privacy · Preferences**), live companion preview, and full `⌘V` paste support.
-- **Right-click directly on the desktop pet** (or click the fixed menu bar icon) to switch companions, pause sync, toggle privacy/click-through, or recenter.
+### 3. Native Settings & Pet Right-Click Menu (macOS & Windows)
+- **macOS**: Native `NSVisualEffectView` frosted-glass sidebar with 4 focused tabs (**Companion & Look · Input & Sound · Window & Privacy · Preferences**), live companion preview, and `⌘V` paste support.
+- **Windows**: Native Win32 4-tab Settings window with Windows 11 rounded corners, Direct2D rendering, `Ctrl+V` import, and Per-Monitor DPI V2 scaling.
+- **Right-click directly on the desktop pet** (or click the menu bar / system tray icon) to switch companions, pause sync, toggle privacy/click-through, or recenter.
 
 | Companion & Look | Input & Sound |
 | :---: | :---: |
 | <img src="./docs/images/settings-companion.png" alt="Companion settings" width="100%" /> | <img src="./docs/images/settings-input.png" alt="Input and sound settings" width="100%" /> |
 
-### 4. Realistic CC0 Cat Handover Audio & Tactile Mechanical Acoustics
-- Synthesized mechanical switches (**MX Clear, Linear Red, Clicky Blue, Topre Thock**) and mouse microswitches, plus custom `.wav` packs.
-- Built-in realistic CC0 cat banter (**Cat Banter, Cute Meow**) for cat companions (automatically falls back to **Soft Chime** for custom non-cat companions), plus **macOS Glass, macOS Hero, Playful Arcade Duel** with instant preview in Settings and per-pet overrides via `sounds/voices/<pet-id>.wav`.
+### 4. Cute CC0 Cat Handover Audio & Tactile Mechanical Acoustics
+- **Keyboard & Mouse Acoustics**: Pure-Rust synthesized mechanical switches (**MX Clear, Linear Red, Clicky Blue, Topre Thock**) and mouse microswitches, plus custom `.wav` packs.
+- **Cute Cat Handover Sound**: Cat companions play a CC0 kitten meow (`assets/cat-meow.wav`, automatically falling back to **Soft Chime** for non-cat companions), alongside chime, crisp tone, and playful arcade chord presets with instant audition and per-pet `sounds/voices/<pet-id>.wav` overrides.
 
 ---
 
 ## Architecture & Privacy
 
-- **Pure Native Rust + AppKit**: ~895 KB stripped arm64 binary, zero `Contents/Frameworks`, zero Electron/WebView overhead.
-- **Ultra-Low Idle CPU**: 2× Retina cached keyboard base (1 blit per frame, zero repeated CoreText legend shaping) + serene still idle mode.
-- **Privacy First**: Listen-only `CGEventTap`, in-memory only, zero keystroke logging or telemetry; automatically hides key feedback during macOS Secure Input (`IsSecureEventInputEnabled`).
+| Dimension | Implementation |
+| --- | --- |
+| **Dual-Platform Native** | Shared pure-Rust core (state machine / keymap / audio synthesis / spritesheet parser); macOS uses `objc2` AppKit (Universal `arm64 + x86_64`), Windows uses `windows-rs` Win32 + Direct2D + DirectWrite + WinMM — **zero Electron / zero WebView** |
+| **Calm & Low CPU** | Cached static keyboard base + complete-cycle calm animation pacing + near-zero idle CPU when hands are off the desk |
+| **Privacy First** | macOS listen-only `CGEventTap` / Windows read-only `Raw Input` (`RIDEV_INPUTSINK`); strictly in-memory, zero keystroke logging or telemetry; macOS auto-hides feedback during Secure Input |
+| **Fullscreen Courtesy** | Both platforms auto-hide over fullscreen apps in your list; Click-Through mode resets on restart so the pet is never stuck |
 
 ---
 
-## Build & Install
+## Quick Install & Build
 
+### Option 1: Download Prebuilt Release (Recommended)
+Grab the latest release from [GitHub Releases](https://github.com/9Ashwin/OpenClack/releases):
+- **macOS (Universal · Apple Silicon & Intel, macOS 13+)**: Download `OpenClack-macOS-Universal.dmg`, drag to `Applications`, and grant **Input Monitoring** on first launch.
+- **Windows (Windows 10/11 x64)**: Download portable `OpenClack-Windows-x64.exe` (or `.zip`), double-click to run — no installer or admin rights required. Right-click the pet or taskbar tray icon for Settings.
+
+### Option 2: Build from Source
 ```bash
 # Check formatting, lints, and tests
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
 
-# Build signed release/OpenClack.app and verified DMG
-sh tools/bundle.sh
-sh tools/dmg.sh
+# macOS: Build signed Universal release/OpenClack.app + DMG and install
+sh tools/bundle.sh && sh tools/dmg.sh && sh tools/install.sh
 
-# Install to /Applications/OpenClack.app
-sh tools/install.sh
+# Windows (MSVC): Build single-file native release EXE (with icon & PerMonitorV2 manifest)
+cargo build --release
 ```
+
+### Quick CLI Import
+```bash
+# macOS
+/Applications/OpenClack.app/Contents/MacOS/OpenClack --import-cat 'https://codex-pets.net/#/pets/lihua-cat'
+
+# Windows (PowerShell)
+.\OpenClack-Windows-x64.exe --import-cat 'https://codex-pets.net/#/pets/lihua-cat'
+```
+
+### Custom Audio & Asset Directory
+- **macOS**: `~/Library/Application Support/OpenClack/`
+- **Windows**: `%APPDATA%\OpenClack\`
+- `cats/` — Cached or imported companion spritesheets & extracted palettes
+- `sounds/keyboard/*.wav` — Custom mechanical keyboard sound packs
+- `sounds/mouse/*.wav` — Custom mouse click sounds
+- `sounds/voices/<pet-id>.wav` — Per-companion handover voice (or `sounds/duel.wav` global override)
 
 ### Create a Custom Companion from Your Own Photo with AI
 Want your own real cat or character on your desktop?
@@ -112,11 +138,11 @@ Import with: /Applications/OpenClack.app/Contents/MacOS/OpenClack --import-cat "
 
 ## Inspiration, Third-Party Assets & Attribution
 
-- **Inspiration**: The desktop keyboard & mouse companion concept is inspired by **[Chingyim/Clack-Clack](https://github.com/Chingyim/Clack-Clack)** — thanks to the original author for the delightful idea. OpenClack is an independent clean-room MIT-licensed implementation built from scratch in pure Rust + native AppKit.
+- **Inspiration**: The desktop keyboard & mouse companion concept is inspired by **[Chingyim/Clack-Clack](https://github.com/Chingyim/Clack-Clack)** — thanks to the original author for the delightful idea. OpenClack is an independent clean-room MIT-licensed implementation built from scratch in pure Rust (native macOS AppKit & native Windows Win32/Direct2D).
 - **Source Code License**: OpenClack's source code is open source under the [MIT License](./LICENSE).
 - **Third-Party Companion Spritesheets (codex-pets.net)**:
   - The curated companion presets and online URL importer reference community spritesheets hosted on **[codex-pets.net](https://codex-pets.net/)**. Copyright and licensing for all companion artwork remain with their **respective creators and codex-pets.net**.
-  - OpenClack **does not bundle, host, or redistribute** third-party spritesheet files in this repository or in release binaries (`.app` / `.dmg`). Spritesheets are fetched directly from the upstream source on demand into the user's local cache (`~/Library/Application Support/OpenClack/cats/`).
-  - Preview screenshots and demo clips are shown solely to demonstrate compatibility. If you are a creator and would like your preset reference removed, please open a GitHub Issue and we will remove it promptly.
+  - OpenClack **does not bundle, host, or redistribute** third-party spritesheet files in this repository or in release binaries (`.app` / `.dmg` / `.exe`). Spritesheets are fetched directly from the upstream source on demand into the user's local cache.
+  - Preview screenshots and GIFs are shown solely to demonstrate compatibility. If you are a creator and would like your preset reference removed, please open a GitHub Issue and we will remove it promptly.
 - **Bundled Cat Handover Audio (CC0)**:
-  - The built-in cute cat handover clips (`assets/cat-banter.wav`, `assets/cat-meow.wav`) are edited from **CC0 1.0 Public Domain** audio on Freesound (Sounds #448084 and #813113). Mechanical keyboard and mouse click sounds are synthesized locally in Rust.
+  - The built-in cute cat meow clip (`assets/cat-meow.wav`) is edited from **CC0 1.0 Public Domain** audio on Freesound (Sound #813113). Mechanical keyboard and mouse click sounds are synthesized locally in Rust.

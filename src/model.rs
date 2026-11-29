@@ -7,6 +7,7 @@ use std::{
 };
 
 pub const APP_NAME: &str = "OpenClack";
+#[allow(dead_code)]
 pub const BUNDLE_ID: &str = "com.openclack.desktop";
 pub const REPO_URL: &str = "https://github.com/9Ashwin/OpenClack";
 pub const DEFAULT_BREED_ID: &str = "kesha-gray-tuxedo";
@@ -375,15 +376,9 @@ pub fn builtin_mouse_tones() -> Vec<SoundOption> {
 pub fn builtin_duel_tones() -> Vec<SoundOption> {
     vec![
         SoundOption {
-            id: "cat-banter".into(),
-            label: "猫咪拌嘴 · 真实双喵（推荐）".into(),
-            label_en: "Cat Banter · Real Meow (Default)".into(),
-            custom_path: None,
-        },
-        SoundOption {
             id: "cat-meow".into(),
-            label: "呆萌喵叫 · 轻快单声".into(),
-            label_en: "Cute Meow · Single".into(),
+            label: "呆萌喵叫 · 猫咪推荐".into(),
+            label_en: "Cute Meow · Default".into(),
             custom_path: None,
         },
         SoundOption {
@@ -394,20 +389,20 @@ pub fn builtin_duel_tones() -> Vec<SoundOption> {
         },
         SoundOption {
             id: "macos-glass".into(),
-            label: "macOS 琉璃清音".into(),
-            label_en: "macOS Glass".into(),
+            label: "系统琉璃清音".into(),
+            label_en: "System Glass Chime".into(),
             custom_path: None,
         },
         SoundOption {
             id: "macos-hero".into(),
-            label: "macOS 跃动和弦".into(),
-            label_en: "macOS Hero".into(),
+            label: "系统跃动和弦".into(),
+            label_en: "System Hero Chord".into(),
             custom_path: None,
         },
         SoundOption {
             id: "arcade-duel".into(),
-            label: "趣味街机对决".into(),
-            label_en: "Playful Arcade Duel".into(),
+            label: "趣味街机和弦".into(),
+            label_en: "Playful Arcade Chime".into(),
             custom_path: None,
         },
     ]
@@ -678,7 +673,7 @@ impl Default for Settings {
             keyboard_theme: KeyboardTheme::Auto,
             handover_animation: true,
             duel_voice: true,
-            duel_tone: "cat-banter".into(),
+            duel_tone: "cat-meow".into(),
             keyboard_sound: true,
             mouse_sound: true,
             keyboard_tone: "mx-clear".into(),
@@ -741,8 +736,8 @@ impl Settings {
         if self.mouse_tone.trim().is_empty() {
             self.mouse_tone = "crisp".into();
         }
-        if self.duel_tone.trim().is_empty() {
-            self.duel_tone = "soft-chime".into();
+        if self.duel_tone.trim().is_empty() || self.duel_tone == "cat-banter" {
+            self.duel_tone = "cat-meow".into();
         }
     }
 
@@ -777,16 +772,39 @@ fn system_prefers_english() -> bool {
             return !first.to_string().starts_with("zh");
         }
     }
-    let lang = std::env::var("LANG").unwrap_or_default();
-    !lang.is_empty() && !lang.starts_with("zh")
+    #[cfg(target_os = "windows")]
+    {
+        // Primary language ID 0x04 = LANG_CHINESE
+        let lang_id = unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() };
+        (lang_id & 0x03FF) != 0x04
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let lang = std::env::var("LANG").unwrap_or_default();
+        !lang.is_empty() && !lang.starts_with("zh")
+    }
 }
 
 pub fn app_support_dir() -> PathBuf {
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-    PathBuf::from(home)
-        .join("Library")
-        .join("Application Support")
-        .join(APP_NAME)
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(appdata) = std::env::var("APPDATA") {
+            return PathBuf::from(appdata).join(APP_NAME);
+        }
+        let profile = std::env::var("USERPROFILE").unwrap_or_else(|_| ".".into());
+        PathBuf::from(profile)
+            .join("AppData")
+            .join("Roaming")
+            .join(APP_NAME)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
+        PathBuf::from(home)
+            .join("Library")
+            .join("Application Support")
+            .join(APP_NAME)
+    }
 }
 
 pub fn settings_path() -> PathBuf {
@@ -1154,60 +1172,7 @@ pub fn import_cat_from_path(base_dir: &Path, source: &Path) -> Result<CatTheme, 
         .to_ascii_lowercase();
 
     match ext.as_str() {
-        "zip" => {
-            let list_out = std::process::Command::new("/usr/bin/unzip")
-                .args(["-Z", "-1"])
-                .arg(source)
-                .output()
-                .map_err(|e| format!("读取 ZIP 失败：{e}"))?;
-            if !list_out.status.success() {
-                return Err("无法解压所选 ZIP 宠物包".into());
-            }
-            let listing = String::from_utf8_lossy(&list_out.stdout);
-            let manifest_member = listing
-                .lines()
-                .find(|l| {
-                    Path::new(l).file_name().is_some_and(|n| n == "pet.json")
-                        && !l.starts_with("__MACOSX/")
-                })
-                .ok_or_else(|| "ZIP 中未找到 pet.json".to_string())?;
-            let manifest_out = std::process::Command::new("/usr/bin/unzip")
-                .arg("-p")
-                .arg(source)
-                .arg(manifest_member)
-                .output()
-                .map_err(|e| format!("读取 pet.json 失败：{e}"))?;
-            let pet: CodexPetManifest = serde_json::from_slice(&manifest_out.stdout)
-                .map_err(|e| format!("解析 ZIP 内 pet.json 失败：{e}"))?;
-            let sheet_member = Path::new(manifest_member)
-                .parent()
-                .unwrap_or_else(|| Path::new(""))
-                .join(&pet.spritesheet_path)
-                .to_string_lossy()
-                .into_owned();
-            let sheet_out = std::process::Command::new("/usr/bin/unzip")
-                .arg("-p")
-                .arg(source)
-                .arg(&sheet_member)
-                .output()
-                .map_err(|e| format!("读取 ZIP 内图集失败：{e}"))?;
-            if !sheet_out.status.success() || sheet_out.stdout.is_empty() {
-                return Err("ZIP 内图集文件缺失".into());
-            }
-            let stem = source
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("codex-pet");
-            install_codex_pet_bytes(
-                base_dir,
-                stem,
-                &pet.display_name,
-                &pet.owner_name,
-                "",
-                pet.sprite_version_number,
-                &sheet_out.stdout,
-            )
-        }
+        "zip" => import_codex_zip(base_dir, source),
         "json" => {
             if source.file_name().is_some_and(|n| n == "pet.json") {
                 if let Some(parent) = source.parent() {
@@ -1375,9 +1340,219 @@ pub fn extract_image_palette(path: &Path, layout: SpriteLayout) -> Option<(Rgb, 
     Some((dom, best_accent.1, best_bright.1))
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
+pub fn extract_image_palette(path: &Path, layout: SpriteLayout) -> Option<(Rgb, Rgb, Rgb)> {
+    let img = image::open(path).ok()?.to_rgba8();
+    let (w, h) = img.dimensions();
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let (crop_w, crop_h) = match layout {
+        SpriteLayout::CodexV1 | SpriteLayout::CodexV2 => (192.min(w), 208.min(h)),
+        _ => (w, h),
+    };
+    let step_x = (crop_w / 32).max(1);
+    let step_y = (crop_h / 32).max(1);
+    let mut sum_r = 0.0;
+    let mut sum_g = 0.0;
+    let mut sum_b = 0.0;
+    let mut count = 0.0;
+    let mut best_accent = (0.0_f64, Rgb::from_hex(0xD97D36));
+    let mut best_bright = (0.0_f64, Rgb::from_hex(0xF6F2EA));
+
+    let mut y = 0;
+    while y < crop_h {
+        let mut x = 0;
+        while x < crop_w {
+            let p = img.get_pixel(x, y).0;
+            if p[3] >= 128 {
+                let r = p[0] as f64 / 255.0;
+                let g = p[1] as f64 / 255.0;
+                let b = p[2] as f64 / 255.0;
+                sum_r += r;
+                sum_g += g;
+                sum_b += b;
+                count += 1.0;
+
+                let max_c = r.max(g).max(b);
+                let min_c = r.min(g).min(b);
+                let sat = if max_c > 0.01 {
+                    (max_c - min_c) / max_c
+                } else {
+                    0.0
+                };
+                let lum = 0.299 * r + 0.587 * g + 0.114 * b;
+                let accent_score = sat * (0.4 + 0.6 * (1.0 - (lum - 0.55).abs()));
+                if accent_score > best_accent.0 && lum > 0.20 {
+                    best_accent = (accent_score, Rgb { r, g, b });
+                }
+                if lum > best_bright.0 {
+                    best_bright = (lum, Rgb { r, g, b });
+                }
+            }
+            x += step_x;
+        }
+        y += step_y;
+    }
+    if count < 8.0 {
+        return None;
+    }
+    let dom = Rgb {
+        r: (sum_r / count).clamp(0.0, 1.0),
+        g: (sum_g / count).clamp(0.0, 1.0),
+        b: (sum_b / count).clamp(0.0, 1.0),
+    };
+    Some((dom, best_accent.1, best_bright.1))
+}
+
+#[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
 pub fn extract_image_palette(_path: &Path, _layout: SpriteLayout) -> Option<(Rgb, Rgb, Rgb)> {
     None
+}
+
+fn import_codex_zip(base_dir: &Path, source: &Path) -> Result<CatTheme, String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::io::Read;
+        let file = fs::File::open(source).map_err(|e| format!("读取 ZIP 失败：{e}"))?;
+        let mut archive =
+            zip::ZipArchive::new(file).map_err(|e| format!("无法解压所选 ZIP 宠物包：{e}"))?;
+        let mut manifest_name = None;
+        for i in 0..archive.len() {
+            if let Ok(entry) = archive.by_index(i) {
+                let name = entry.name().to_string();
+                if Path::new(&name)
+                    .file_name()
+                    .is_some_and(|n| n == "pet.json")
+                    && !name.starts_with("__MACOSX/")
+                {
+                    manifest_name = Some(name);
+                    break;
+                }
+            }
+        }
+        let manifest_member = manifest_name.ok_or_else(|| "ZIP 中未找到 pet.json".to_string())?;
+        let mut manifest_bytes = Vec::new();
+        archive
+            .by_name(&manifest_member)
+            .map_err(|e| format!("读取 pet.json 失败：{e}"))?
+            .read_to_end(&mut manifest_bytes)
+            .map_err(|e| format!("读取 pet.json 失败：{e}"))?;
+        let pet: CodexPetManifest = serde_json::from_slice(&manifest_bytes)
+            .map_err(|e| format!("解析 ZIP 内 pet.json 失败：{e}"))?;
+        let parent = Path::new(&manifest_member)
+            .parent()
+            .unwrap_or_else(|| Path::new(""));
+        let sheet_member = parent
+            .join(&pet.spritesheet_path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let mut sheet_bytes = Vec::new();
+        archive
+            .by_name(&sheet_member)
+            .map_err(|_| "ZIP 内图集文件缺失".to_string())?
+            .read_to_end(&mut sheet_bytes)
+            .map_err(|e| format!("读取 ZIP 内图集失败：{e}"))?;
+        if sheet_bytes.is_empty() {
+            return Err("ZIP 内图集文件缺失".into());
+        }
+        let stem = source
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("codex-pet");
+        install_codex_pet_bytes(
+            base_dir,
+            stem,
+            &pet.display_name,
+            &pet.owner_name,
+            "",
+            pet.sprite_version_number,
+            &sheet_bytes,
+        )
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let list_out = std::process::Command::new("/usr/bin/unzip")
+            .args(["-Z", "-1"])
+            .arg(source)
+            .output()
+            .map_err(|e| format!("读取 ZIP 失败：{e}"))?;
+        if !list_out.status.success() {
+            return Err("无法解压所选 ZIP 宠物包".into());
+        }
+        let listing = String::from_utf8_lossy(&list_out.stdout);
+        let manifest_member = listing
+            .lines()
+            .find(|l| {
+                Path::new(l).file_name().is_some_and(|n| n == "pet.json")
+                    && !l.starts_with("__MACOSX/")
+            })
+            .ok_or_else(|| "ZIP 中未找到 pet.json".to_string())?;
+        let manifest_out = std::process::Command::new("/usr/bin/unzip")
+            .arg("-p")
+            .arg(source)
+            .arg(manifest_member)
+            .output()
+            .map_err(|e| format!("读取 pet.json 失败：{e}"))?;
+        let pet: CodexPetManifest = serde_json::from_slice(&manifest_out.stdout)
+            .map_err(|e| format!("解析 ZIP 内 pet.json 失败：{e}"))?;
+        let sheet_member = Path::new(manifest_member)
+            .parent()
+            .unwrap_or_else(|| Path::new(""))
+            .join(&pet.spritesheet_path)
+            .to_string_lossy()
+            .into_owned();
+        let sheet_out = std::process::Command::new("/usr/bin/unzip")
+            .arg("-p")
+            .arg(source)
+            .arg(&sheet_member)
+            .output()
+            .map_err(|e| format!("读取 ZIP 内图集失败：{e}"))?;
+        if !sheet_out.status.success() || sheet_out.stdout.is_empty() {
+            return Err("ZIP 内图集文件缺失".into());
+        }
+        let stem = source
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("codex-pet");
+        install_codex_pet_bytes(
+            base_dir,
+            stem,
+            &pet.display_name,
+            &pet.owner_name,
+            "",
+            pet.sprite_version_number,
+            &sheet_out.stdout,
+        )
+    }
+}
+
+/// Cross-platform Codex Pets online importer: accepts `https://codex-pets.net/#/pets/<id>`,
+/// `npx codex-pets add <id>`, or bare `<id>` and downloads via native OS system proxy.
+pub fn import_codex_pet_from_input(raw: &str) -> Result<CatTheme, String> {
+    let pet_id = parse_codex_pet_id(raw)?;
+    let api_url = format!("https://codex-pets.net/api/pets/{pet_id}");
+    let meta_bytes = crate::network::download_https(&api_url, 256 * 1024)?;
+    let doc: serde_json::Value = serde_json::from_slice(&meta_bytes)
+        .map_err(|_| "无法解析 Codex Pets 素材元数据".to_string())?;
+    let pet = &doc["pet"];
+    let sheet_url = pet["spritesheetUrl"]
+        .as_str()
+        .ok_or_else(|| "该宠物未提供有效图集链接".to_string())?;
+    let sheet_bytes = crate::network::download_https(sheet_url, 24 * 1024 * 1024)?;
+    let display_name = pet["displayName"].as_str().unwrap_or(&pet_id);
+    let author = pet["ownerName"].as_str().unwrap_or("codex-pets.net");
+    let version = pet["spriteVersionNumber"].as_u64().map(|v| v as u8);
+    let source_url = format!("https://codex-pets.net/#/pets/{pet_id}");
+    install_codex_pet_bytes(
+        &app_support_dir(),
+        &pet_id,
+        display_name,
+        author,
+        &source_url,
+        version,
+        &sheet_bytes,
+    )
 }
 
 /// Queue a live selection request for a running OpenClack instance (used by `--import-cat`).

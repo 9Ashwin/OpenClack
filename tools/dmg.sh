@@ -7,8 +7,17 @@ test -x "$app/Contents/MacOS/OpenClack"
 codesign --verify --deep --strict "$app"
 
 version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")
-arch=$(uname -m)
-dmg="release/OpenClack-macOS-${arch}.dmg"
+archs=$(lipo -archs "$app/Contents/MacOS/OpenClack")
+case "$archs" in
+  *"arm64"*"x86_64"*|*"x86_64"*"arm64"*)
+    dmg="release/OpenClack-macOS-Universal.dmg"
+    ;;
+  *)
+    arch=$(uname -m)
+    dmg="release/OpenClack-macOS-${arch}.dmg"
+    ;;
+esac
+
 stage=$(mktemp -d /tmp/openclack-dmg.XXXXXX)
 trap 'rm -rf "$stage"' EXIT
 

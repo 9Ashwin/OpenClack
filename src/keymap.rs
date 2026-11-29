@@ -56,6 +56,28 @@ impl KeyDef {
             PawSide::Right
         }
     }
+
+    /// OS-appropriate keycap legend (Windows shows Ctrl/Win/Alt; macOS keeps ⌃/⌥/⌘).
+    #[allow(dead_code)]
+    pub fn platform_cap(&self) -> &'static str {
+        #[cfg(target_os = "windows")]
+        {
+            match self.code {
+                59 | 62 => "Ctrl",
+                58 | 61 => "Alt",
+                55 | 54 => "Win",
+                51 => "Bksp",
+                36 => "Enter",
+                56 | 60 => "Shift",
+                57 => "Caps",
+                _ => self.cap,
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            self.cap
+        }
+    }
 }
 
 pub const KEYBOARD_UNITS_W: f64 = 15.0;
@@ -651,6 +673,152 @@ pub fn extra_key_label(code: u16) -> Option<(&'static str, f64, f64, PawSide)> {
     }
 }
 
+/// Map a Windows PC/AT Set 1 hardware scancode (`RAWKEYBOARD::MakeCode` + `RI_KEY_E0`)
+/// into OpenClack's canonical 60% keycode table (immune to IME / keyboard layout).
+#[allow(dead_code)]
+pub fn win_scancode_to_keycode(scancode: u16, extended: bool) -> Option<u16> {
+    if extended {
+        return match scancode {
+            0x1C => Some(76),  // Numpad Enter -> Enter
+            0x1D => Some(62),  // Right Ctrl
+            0x38 => Some(61),  // Right Alt
+            0x48 => Some(126), // Up Arrow
+            0x4B => Some(123), // Left Arrow
+            0x4D => Some(124), // Right Arrow
+            0x50 => Some(125), // Down Arrow
+            0x53 => Some(117), // Delete -> Backspace slot
+            0x5B => Some(55),  // Left Win
+            0x5C => Some(54),  // Right Win
+            _ => None,
+        };
+    }
+    match scancode {
+        0x01 => Some(53),  // Esc
+        0x02 => Some(18),  // 1
+        0x03 => Some(19),  // 2
+        0x04 => Some(20),  // 3
+        0x05 => Some(21),  // 4
+        0x06 => Some(23),  // 5
+        0x07 => Some(22),  // 6
+        0x08 => Some(26),  // 7
+        0x09 => Some(28),  // 8
+        0x0A => Some(25),  // 9
+        0x0B => Some(29),  // 0
+        0x0C => Some(27),  // -
+        0x0D => Some(24),  // =
+        0x0E => Some(51),  // Backspace
+        0x0F => Some(48),  // Tab
+        0x10 => Some(12),  // Q
+        0x11 => Some(13),  // W
+        0x12 => Some(14),  // E
+        0x13 => Some(15),  // R
+        0x14 => Some(17),  // T
+        0x15 => Some(16),  // Y
+        0x16 => Some(32),  // U
+        0x17 => Some(34),  // I
+        0x18 => Some(31),  // O
+        0x19 => Some(35),  // P
+        0x1A => Some(33),  // [
+        0x1B => Some(30),  // ]
+        0x1C => Some(36),  // Enter
+        0x1D => Some(59),  // Left Ctrl
+        0x1E => Some(0),   // A
+        0x1F => Some(1),   // S
+        0x20 => Some(2),   // D
+        0x21 => Some(3),   // F
+        0x22 => Some(5),   // G
+        0x23 => Some(4),   // H
+        0x24 => Some(38),  // J
+        0x25 => Some(40),  // K
+        0x26 => Some(37),  // L
+        0x27 => Some(41),  // ;
+        0x28 => Some(39),  // '
+        0x29 => Some(50),  // ` (maps to Esc slot)
+        0x2A => Some(56),  // Left Shift
+        0x2B => Some(42),  // \
+        0x2C => Some(6),   // Z
+        0x2D => Some(7),   // X
+        0x2E => Some(8),   // C
+        0x2F => Some(9),   // V
+        0x30 => Some(11),  // B
+        0x31 => Some(45),  // N
+        0x32 => Some(46),  // M
+        0x33 => Some(43),  // ,
+        0x34 => Some(47),  // .
+        0x35 => Some(44),  // /
+        0x36 => Some(60),  // Right Shift
+        0x38 => Some(58),  // Left Alt
+        0x39 => Some(49),  // Space
+        0x3A => Some(57),  // Caps Lock
+        0x3B => Some(122), // F1
+        0x3C => Some(120), // F2
+        0x3D => Some(99),  // F3
+        0x3E => Some(118), // F4
+        0x3F => Some(96),  // F5
+        0x40 => Some(97),  // F6
+        0x41 => Some(98),  // F7
+        0x42 => Some(100), // F8
+        0x43 => Some(101), // F9
+        0x44 => Some(109), // F10
+        0x57 => Some(103), // F11
+        0x58 => Some(111), // F12
+        _ => None,
+    }
+}
+
+/// Fallback mapping from Windows Virtual-Key (`VK_*`) when a synthetic key lacks a scancode.
+#[allow(dead_code)]
+pub fn win_vk_to_keycode(vk: u16) -> Option<u16> {
+    match vk {
+        0x1B => Some(53), // VK_ESCAPE
+        0x08 => Some(51), // VK_BACK
+        0x09 => Some(48), // VK_TAB
+        0x0D => Some(36), // VK_RETURN
+        0x20 => Some(49), // VK_SPACE
+        0x25 => Some(123),
+        0x26 => Some(126),
+        0x27 => Some(124),
+        0x28 => Some(125),
+        0x30 => Some(29),
+        0x31 => Some(18),
+        0x32 => Some(19),
+        0x33 => Some(20),
+        0x34 => Some(21),
+        0x35 => Some(23),
+        0x36 => Some(22),
+        0x37 => Some(26),
+        0x38 => Some(28),
+        0x39 => Some(25),
+        0x41 => Some(0),  // A
+        0x42 => Some(11), // B
+        0x43 => Some(8),  // C
+        0x44 => Some(2),  // D
+        0x45 => Some(14), // E
+        0x46 => Some(3),  // F
+        0x47 => Some(5),  // G
+        0x48 => Some(4),  // H
+        0x49 => Some(34), // I
+        0x4A => Some(38), // J
+        0x4B => Some(40), // K
+        0x4C => Some(37), // L
+        0x4D => Some(46), // M
+        0x4E => Some(45), // N
+        0x4F => Some(31), // O
+        0x50 => Some(35), // P
+        0x51 => Some(12), // Q
+        0x52 => Some(15), // R
+        0x53 => Some(1),  // S
+        0x54 => Some(17), // T
+        0x55 => Some(32), // U
+        0x56 => Some(9),  // V
+        0x57 => Some(13), // W
+        0x58 => Some(7),  // X
+        0x59 => Some(16), // Y
+        0x5A => Some(6),  // Z
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -683,5 +851,12 @@ mod tests {
         // Natural user-facing QWERTY perspective: 'A' is left hand, 'L' is right hand.
         assert_eq!(lookup_key(0).unwrap().paw(), PawSide::Left);
         assert_eq!(lookup_key(37).unwrap().paw(), PawSide::Right);
+
+        // Windows scancode mapping parity
+        assert_eq!(win_scancode_to_keycode(0x1E, false), Some(0)); // A
+        assert_eq!(win_scancode_to_keycode(0x26, false), Some(37)); // L
+        assert_eq!(win_scancode_to_keycode(0x39, false), Some(49)); // Space
+        assert_eq!(win_scancode_to_keycode(0x1C, false), Some(36)); // Enter
+        assert_eq!(win_scancode_to_keycode(0x48, true), Some(126)); // Up Arrow
     }
 }

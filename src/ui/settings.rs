@@ -1091,9 +1091,9 @@ unsafe fn build_companion_pane(
             "换班音效"
         },
         Some(if en {
-            "Real CC0 cat banter for cats; auto-falls back to chimes for non-cat companions."
+            "Cute CC0 meow for cats; auto-falls back to chimes for non-cat companions."
         } else {
-            "猫咪伙伴默认播放真实双喵拌嘴，导入非猫角色时自动切换为风铃提示音。"
+            "猫咪伙伴默认播放呆萌喵叫，导入非猫角色时自动切换为风铃提示音。"
         }),
         cy,
         card_w - 80.0,

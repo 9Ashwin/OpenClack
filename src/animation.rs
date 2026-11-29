@@ -8,6 +8,17 @@ pub const HANDOVER_GREET_SECS: f64 = 0.58;
 pub const HANDOVER_TOTAL_SECS: f64 =
     HANDOVER_RETIRE_SECS + HANDOVER_EMERGE_SECS + HANDOVER_GREET_SECS;
 
+/// Calm, unhurried spritesheet playback rates matching the full native Codex Pets V2 rows.
+/// Every clip finishes its full cycle before transitioning to the next queued action or Idle.
+pub const TYPING_CLIP_FPS: f64 = 2.8;
+pub const TYPING_CYCLE_SECS: f64 = 6.0 / TYPING_CLIP_FPS;
+pub const CLICK_LEFT_CLIP_FPS: f64 = 3.8;
+pub const CLICK_LEFT_CYCLE_SECS: f64 = 4.0 / CLICK_LEFT_CLIP_FPS;
+pub const CLICK_RIGHT_CLIP_FPS: f64 = 3.8;
+pub const CLICK_RIGHT_CYCLE_SECS: f64 = 6.0 / CLICK_RIGHT_CLIP_FPS;
+pub const CLICK_MIDDLE_CLIP_FPS: f64 = 3.8;
+pub const CLICK_MIDDLE_CYCLE_SECS: f64 = 6.0 / CLICK_MIDDLE_CLIP_FPS;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MouseButton {
     Left,
@@ -156,8 +167,9 @@ pub struct AnimationState {
     pub smooth_cursor_dx: f64,
     pub smooth_cursor_dy: f64,
     pub mouse_speed: f64,
-    /// Coherent sprite clip state machine (prevents fast flashing or mid-clip snapping on Codex Pets).
+    /// Coherent sprite clip state machine (always finishes the active clip before switching).
     pub sprite_clip: SpriteClipKind,
+    pub pending_sprite_clip: Option<SpriteClipKind>,
     pub sprite_clip_time: f64,
     pub typing_hold_timer: f64,
     pub typing_step: usize,
@@ -168,6 +180,8 @@ pub struct AnimationState {
     pub last_screen_mouse: Option<(f64, f64)>,
     pub mouse_click_flash: Option<(MouseButton, f64)>,
     pub body_bob: f64,
+    pub is_dragging: bool,
+    pub drag_time: f64,
     pub handover: Option<HandoverState>,
 }
 
@@ -209,6 +223,7 @@ impl AnimationState {
             smooth_cursor_dy: 0.0,
             mouse_speed: 0.0,
             sprite_clip: SpriteClipKind::Idle,
+            pending_sprite_clip: None,
             sprite_clip_time: 0.0,
             typing_hold_timer: 0.0,
             typing_step: 0,
@@ -217,6 +232,8 @@ impl AnimationState {
             last_screen_mouse: None,
             mouse_click_flash: None,
             body_bob: 0.0,
+            is_dragging: false,
+            drag_time: 0.0,
             handover: None,
         }
     }
@@ -276,7 +293,16 @@ impl AnimationState {
             }
             self.gaze_target_x = 0.0;
             self.gaze_target_y = 0.35;
-            self.body_bob = 1.0;
+            self.idle_seconds = 0.0;
+            self.typing_step = self.typing_step.wrapping_add(1);
+            self.typing_hold_timer = 0.65;
+            if self.sprite_clip == SpriteClipKind::Idle {
+                self.sprite_clip = SpriteClipKind::Typing;
+                self.sprite_clip_time = 0.0;
+                self.pending_sprite_clip = None;
+            } else if self.sprite_clip != SpriteClipKind::Typing {
+                self.pending_sprite_clip = Some(SpriteClipKind::Typing);
+            }
             return;
         }
 
@@ -307,13 +333,16 @@ impl AnimationState {
         }
         self.gaze_target_x = ((nx - 0.5) * 1.4).clamp(-0.9, 0.9);
         self.gaze_target_y = 0.42;
-        self.body_bob = 0.65;
         self.idle_seconds = 0.0;
         self.typing_step = self.typing_step.wrapping_add(1);
-        self.typing_hold_timer = 0.50;
+        self.typing_hold_timer = 0.65;
         if self.sprite_clip == SpriteClipKind::Idle {
             self.sprite_clip = SpriteClipKind::Typing;
             self.sprite_clip_time = 0.0;
+            self.pending_sprite_clip = None;
+        } else if self.sprite_clip != SpriteClipKind::Typing {
+            // Let any in-progress click animation finish its full cycle before switching to typing.
+            self.pending_sprite_clip = Some(SpriteClipKind::Typing);
         }
 
         if show_bubbles && label != "•" {
@@ -363,14 +392,19 @@ impl AnimationState {
         self.mouse_click_flash = Some((button, 1.0));
         self.gaze_target_x = -0.68;
         self.gaze_target_y = 0.45;
-        self.body_bob = 0.7;
-        // Start a complete, smooth one-shot sprite clip for each mouse button!
-        self.sprite_clip = match button {
+        // Start immediately if Idle; otherwise queue so the active animation finishes smoothly first.
+        let next_clip = match button {
             MouseButton::Left => SpriteClipKind::ClickLeft,
             MouseButton::Right => SpriteClipKind::ClickRight,
             MouseButton::Middle => SpriteClipKind::ClickMiddle,
         };
-        self.sprite_clip_time = 0.0;
+        if self.sprite_clip == SpriteClipKind::Idle {
+            self.sprite_clip = next_clip;
+            self.sprite_clip_time = 0.0;
+            self.pending_sprite_clip = None;
+        } else if self.sprite_clip != next_clip {
+            self.pending_sprite_clip = Some(next_clip);
+        }
         if show_bubbles && !privacy_mode {
             self.push_bubble(button.label(), 0.0, true);
         }
@@ -389,9 +423,21 @@ impl AnimationState {
         });
     }
 
+    pub fn set_dragging(&mut self, dragging: bool) {
+        if dragging && !self.is_dragging {
+            self.drag_time = 0.0;
+            self.idle_seconds = 0.0;
+        }
+        self.is_dragging = dragging;
+    }
+
     pub fn tick(&mut self, dt: f64, reduced_motion: bool) -> TickEvents {
         let dt = dt.clamp(0.0, 0.1);
         self.time += dt;
+        if self.is_dragging {
+            self.drag_time += dt;
+            self.idle_seconds = 0.0;
+        }
         let mut events = TickEvents::default();
 
         // Blink cycle
@@ -448,30 +494,32 @@ impl AnimationState {
         self.typing_hold_timer = (self.typing_hold_timer - dt).max(0.0);
         match self.sprite_clip {
             SpriteClipKind::Typing => {
-                if self.typing_hold_timer <= 0.0 {
-                    self.sprite_clip = SpriteClipKind::Idle;
-                    self.sprite_clip_time = 0.0;
+                // Always finish the full 4-frame typing cycle (~1.43s at 2.8 fps) before switching or stopping.
+                if self.sprite_clip_time >= TYPING_CYCLE_SECS {
+                    if let Some(next) = self.pending_sprite_clip.take() {
+                        self.sprite_clip = next;
+                        self.sprite_clip_time = 0.0;
+                    } else if self.typing_hold_timer > 0.0 {
+                        self.sprite_clip_time -= TYPING_CYCLE_SECS;
+                    } else {
+                        self.sprite_clip = SpriteClipKind::Idle;
+                        self.sprite_clip_time = 0.0;
+                    }
                 }
             }
             SpriteClipKind::ClickLeft => {
-                // Complete smooth 4-frame paw-tap clip (~0.78s at 5.0 fps) before returning to Idle
-                if self.sprite_clip_time >= 0.78 {
-                    self.sprite_clip = SpriteClipKind::Idle;
-                    self.sprite_clip_time = 0.0;
+                if self.sprite_clip_time >= CLICK_LEFT_CYCLE_SECS {
+                    self.finish_one_shot_clip();
                 }
             }
             SpriteClipKind::ClickRight => {
-                // Complete smooth 4-frame curious-tilt clip (~0.78s at 5.0 fps) before returning to Idle
-                if self.sprite_clip_time >= 0.78 {
-                    self.sprite_clip = SpriteClipKind::Idle;
-                    self.sprite_clip_time = 0.0;
+                if self.sprite_clip_time >= CLICK_RIGHT_CYCLE_SECS {
+                    self.finish_one_shot_clip();
                 }
             }
             SpriteClipKind::ClickMiddle => {
-                // Complete smooth 5-frame happy-hop clip (~0.90s at 5.5 fps) before returning to Idle
-                if self.sprite_clip_time >= 0.90 {
-                    self.sprite_clip = SpriteClipKind::Idle;
-                    self.sprite_clip_time = 0.0;
+                if self.sprite_clip_time >= CLICK_MIDDLE_CYCLE_SECS {
+                    self.finish_one_shot_clip();
                 }
             }
             SpriteClipKind::Idle => {}
@@ -515,6 +563,17 @@ impl AnimationState {
         self.body_bob = (self.body_bob - dt * 6.5).max(0.0);
 
         events
+    }
+
+    fn finish_one_shot_clip(&mut self) {
+        self.sprite_clip_time = 0.0;
+        if let Some(next) = self.pending_sprite_clip.take() {
+            self.sprite_clip = next;
+        } else if self.typing_hold_timer > 0.0 {
+            self.sprite_clip = SpriteClipKind::Typing;
+        } else {
+            self.sprite_clip = SpriteClipKind::Idle;
+        }
     }
 }
 
@@ -585,5 +644,27 @@ mod tests {
         assert_eq!(anim.bubbles.len(), 1);
         assert_eq!(anim.bubbles[0].label, "右键");
         assert!(anim.bubbles[0].over_mouse);
+    }
+
+    #[test]
+    fn sprite_clip_finishes_full_cycle_before_switching_actions() {
+        let mut anim = AnimationState::new("kesha-gray-tuxedo");
+        anim.on_key_down(0, false, true);
+        assert_eq!(anim.sprite_clip, SpriteClipKind::Typing);
+
+        // Mid-cycle click should queue rather than snapping mid-animation
+        for _ in 0..30 {
+            anim.tick(1.0 / 60.0, false);
+        }
+        anim.on_mouse_click(MouseButton::Left, false, true);
+        assert_eq!(anim.sprite_clip, SpriteClipKind::Typing);
+        assert_eq!(anim.pending_sprite_clip, Some(SpriteClipKind::ClickLeft));
+
+        // After the full 6-frame typing cycle finishes (~2.14s total), it transitions smoothly to ClickLeft
+        for _ in 0..105 {
+            anim.tick(1.0 / 60.0, false);
+        }
+        assert_eq!(anim.sprite_clip, SpriteClipKind::ClickLeft);
+        assert_eq!(anim.pending_sprite_clip, None);
     }
 }

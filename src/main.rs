@@ -1,13 +1,21 @@
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+
 mod animation;
 mod audio;
 mod keymap;
 mod model;
 mod network;
 mod platform;
+#[cfg(target_os = "macos")]
 mod render;
+#[cfg(target_os = "macos")]
 mod ui;
+#[cfg(target_os = "windows")]
+mod win;
 
-use std::{path::PathBuf, process::ExitCode};
+#[cfg(target_os = "macos")]
+use std::path::PathBuf;
+use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
@@ -17,6 +25,7 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
+    #[cfg(target_os = "macos")]
     if args.get(1).is_some_and(|a| a == "--render-demo") {
         let dir = args
             .get(2)
@@ -40,9 +49,13 @@ fn main() -> ExitCode {
     if args.get(1).is_some_and(|a| a == "--render-preview") {
         let dir = args
             .get(2)
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("build/preview"));
-        match ui::render_preview_suite(&dir) {
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::path::PathBuf::from("build/preview"));
+        #[cfg(target_os = "macos")]
+        let res = ui::render_preview_suite(&dir);
+        #[cfg(target_os = "windows")]
+        let res = win::render_preview_suite(&dir);
+        match res {
             Ok(()) => {
                 println!(
                     "{}",
@@ -70,7 +83,7 @@ fn main() -> ExitCode {
         let imported = if src_path.exists() {
             model::import_cat_from_path(&base, src_path)
         } else {
-            ui::import_codex_pet_from_input(src)
+            model::import_codex_pet_from_input(src)
         };
         match imported {
             Ok(theme) => {
@@ -98,6 +111,10 @@ fn main() -> ExitCode {
     }
 
     let open_settings = args.iter().any(|a| a == "--settings");
+    #[cfg(target_os = "macos")]
     ui::run_app(open_settings);
+    #[cfg(target_os = "windows")]
+    win::run_app(open_settings);
+
     ExitCode::SUCCESS
 }

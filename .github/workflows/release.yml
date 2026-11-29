@@ -1,0 +1,103 @@
+name: Build & Release (macOS Universal + Windows x64)
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  macos:
+    name: macOS (Universal arm64 + Intel x86_64)
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - name: Check formatting, clippy (arm64 + Intel x86_64), and tests
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          cargo clippy --target x86_64-apple-darwin --all-targets -- -D warnings
+          cargo test
+      - name: Build macOS Universal App & DMG
+        run: |
+          OPENCLACK_UNIVERSAL=1 sh tools/bundle.sh
+          sh tools/dmg.sh
+          lipo -info release/OpenClack.app/Contents/MacOS/OpenClack
+          ls -lh release/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openclack-macos-universal
+          path: release/OpenClack-macOS-Universal.dmg
+
+  windows:
+    name: Windows (x64 Native Win32 + Direct2D)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Check formatting, clippy, and tests
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test
+      - name: Build Windows Release EXE
+        run: |
+          cargo build --release
+          New-Item -ItemType Directory -Force -Path release | Out-Null
+          Copy-Item target/release/OpenClack.exe release/OpenClack-Windows-x64.exe
+          Compress-Archive -Path release/OpenClack-Windows-x64.exe, LICENSE -DestinationPath release/OpenClack-Windows-x64.zip -Force
+          Get-ChildItem release/
+      - name: Render real Windows Direct2D & Win32 Settings visual QA screenshots
+        run: |
+          ./release/OpenClack-Windows-x64.exe --render-preview win-preview
+          Get-ChildItem win-preview/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openclack-windows-x64
+          path: |
+            release/OpenClack-Windows-x64.exe
+            release/OpenClack-Windows-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openclack-windows-preview
+          path: win-preview/*.png
+
+  publish:
+    name: Publish Dual-Platform Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [macos, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Upload macOS Universal & Windows x64 assets to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              artifacts/openclack-macos-universal/OpenClack-macOS-Universal.dmg \
+              artifacts/openclack-windows-x64/OpenClack-Windows-x64.exe \
+              artifacts/openclack-windows-x64/OpenClack-Windows-x64.zip \
+              --clobber
+          else
+            gh release create "$TAG" \
+              artifacts/openclack-macos-universal/OpenClack-macOS-Universal.dmg \
+              artifacts/openclack-windows-x64/OpenClack-Windows-x64.exe \
+              artifacts/openclack-windows-x64/OpenClack-Windows-x64.zip \
+              --title "OpenClack $TAG" \
+              --generate-notes
+          fi

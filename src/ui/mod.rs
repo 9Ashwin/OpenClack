@@ -10,7 +10,6 @@ use crate::{
         self, app_support_dir, ensure_extension_dirs, settings_path, Catalog, Settings, TargetApp,
         REPO_URL,
     },
-    network,
     platform::{self, InputEvent, InputListener},
     render,
 };
@@ -377,6 +376,7 @@ impl AppState {
 
         // Full 60fps during active interaction/animation; ultra-low ~4fps when serene & idle (~0-2% CPU!)
         let is_active = downloaded_any
+            || self.anim.is_dragging
             || self.anim.handover.is_some()
             || self.anim.mouse_click_flash.is_some()
             || !self.anim.pressed_keys.is_empty()
@@ -959,32 +959,9 @@ unsafe fn repair_input_monitoring(mtm: MainThreadMarker) {
     }
 }
 
-/// Unified Codex Pets importer: accepts `https://codex-pets.net/#/pets/<id>`,
-/// `npx codex-pets add <id>`, or bare `<id>` and downloads via macOS system proxy.
+/// Unified Codex Pets importer delegated to cross-platform `model::import_codex_pet_from_input`.
 pub fn import_codex_pet_from_input(raw: &str) -> Result<model::CatTheme, String> {
-    let pet_id = model::parse_codex_pet_id(raw)?;
-    let api_url = format!("https://codex-pets.net/api/pets/{pet_id}");
-    let meta_bytes = network::download_https(&api_url, 256 * 1024)?;
-    let doc: serde_json::Value = serde_json::from_slice(&meta_bytes)
-        .map_err(|_| "无法解析 Codex Pets 素材元数据".to_string())?;
-    let pet = &doc["pet"];
-    let sheet_url = pet["spritesheetUrl"]
-        .as_str()
-        .ok_or_else(|| "该宠物未提供有效图集链接".to_string())?;
-    let sheet_bytes = network::download_https(sheet_url, 24 * 1024 * 1024)?;
-    let display_name = pet["displayName"].as_str().unwrap_or(&pet_id);
-    let author = pet["ownerName"].as_str().unwrap_or("codex-pets.net");
-    let version = pet["spriteVersionNumber"].as_u64().map(|v| v as u8);
-    let source_url = format!("https://codex-pets.net/#/pets/{pet_id}");
-    model::install_codex_pet_bytes(
-        &app_support_dir(),
-        &pet_id,
-        display_name,
-        author,
-        &source_url,
-        version,
-        &sheet_bytes,
-    )
+    model::import_codex_pet_from_input(raw)
 }
 
 /// Install standard macOS App + Edit + Window menus so standard responder shortcuts
@@ -1322,9 +1299,9 @@ pub fn render_demo_assets(dir: &std::path::Path) -> Result<(), String> {
         }
     }
 
-    // 2. Render 20 seconds @ 30fps (600 frames) with synchronized PCM soundtrack!
+    // 2. Render a calm, unhurried 10-second @ 30fps (300 frames) seamless loop of Kesha!
     let fps = 30usize;
-    let total_secs = 20usize;
+    let total_secs = 10usize;
     let total_frames = fps * total_secs;
     let sr = 44_100usize;
     let mut audio_mix = vec![0.0_f64; sr * total_secs];
@@ -1348,10 +1325,10 @@ pub fn render_demo_assets(dir: &std::path::Path) -> Result<(), String> {
         .map(|v| crate::audio::synthesize_keyboard_wav("mx-clear", v))
         .collect();
     let mouse_wav = crate::audio::synthesize_mouse_wav("crisp");
-    let duel_wav = crate::audio::cat_banter_wav_44k();
+    let duel_wav = crate::audio::cat_meow_wav_44k();
 
     let bg = Some(model::Rgb::from_hex(0xF2EFE9));
-    let mut settings = Settings {
+    let settings = Settings {
         breed: "kesha-gray-tuxedo".into(),
         show_key_labels: true,
         show_key_bubbles: true,
@@ -1359,29 +1336,17 @@ pub fn render_demo_assets(dir: &std::path::Path) -> Result<(), String> {
     };
     let mut anim = AnimationState::new("kesha-gray-tuxedo");
 
-    // Scripted timeline:
-    // 0.0-4.5s: Kesha typing "OPENCLACK" with tactile mechanical audio
-    // 4.5-8.5s: 16-direction cursor sweep + Left Click + Right Click
-    // 8.5-14.8s: Handover Duel (Kesha -> Xiaohei Black Cat) with standoff vocalization
-    // 14.8-17.4s: Golden Shaded British Shorthair typing with warm golden keyboard
-    // 17.4-20.0s: Kiki Ragdoll with Custom RGB Mechanical keyboard
-    let typing_keys: [(usize, u16); 9] = [
-        (18, 31), // O
-        (26, 35), // P
-        (34, 14), // E
-        (42, 45), // N
-        (52, 8),  // C
-        (60, 37), // L
-        (68, 0),  // A
-        (76, 8),  // C
-        (84, 40), // K
-    ];
-    let golden_keys: [(usize, u16); 5] = [
-        (456, 4),  // H
-        (464, 14), // E
-        (472, 37), // L
-        (480, 37), // L
-        (488, 31), // O
+    // Calm, unhurried single-cat loop (Kesha Fluffy Gray Tuxedo):
+    // 0.0-1.2s: Calm seated idle
+    // 1.2-5.2s: Slow, relaxed typing ("C L A C K", ~0.75s per key)
+    // 5.2-8.8s: Gentle cursor glance + unhurried Left Click (pause) + Right Click (pause)
+    // 8.8-10.0s: Calm return to idle (seamless loop!)
+    let typing_keys: [(usize, u16); 5] = [
+        (36, 8),   // C
+        (58, 37),  // L
+        (80, 0),   // A
+        (102, 8),  // C
+        (124, 40), // K
     ];
 
     unsafe {
@@ -1395,65 +1360,21 @@ pub fn render_demo_assets(dir: &std::path::Path) -> Result<(), String> {
                 }
             }
 
-            // Smooth 16-direction mouse sweep + Left/Right click showcase
-            if (135..245).contains(&f) {
-                let p = (f - 135) as f64 / 110.0;
+            // Slow, gentle cursor glance + unhurried Left / Right clicks
+            if (168..270).contains(&f) {
+                let p = (f - 168) as f64 / 102.0;
                 let angle = p * std::f64::consts::TAU;
-                let mx = 240.0 + angle.cos() * 170.0;
-                let my = 180.0 + angle.sin() * 130.0;
+                let mx = 240.0 + angle.cos() * 165.0;
+                let my = 180.0 + angle.sin() * 120.0;
                 anim.on_mouse_move(mx, my, Some((240.0, 180.0)));
             }
-            if f == 165 {
+            if f == 192 {
                 anim.on_mouse_click(crate::animation::MouseButton::Left, false, true);
                 mix_wav(&mut audio_mix, &mouse_wav, t, 0.75);
             }
-            if f == 205 {
+            if f == 234 {
                 anim.on_mouse_click(crate::animation::MouseButton::Right, false, true);
                 mix_wav(&mut audio_mix, &mouse_wav, t, 0.75);
-            }
-
-            // Smooth 1.45s duck-out & paw-wave handover (Kesha -> Xiaohei)
-            if f == 255 {
-                anim.request_breed_change("xiaohei-cat", true);
-                settings.breed = "xiaohei-cat".into();
-            }
-            if f == 315 || f == 325 || f == 335 {
-                anim.on_key_down(
-                    if f == 315 {
-                        8
-                    } else if f == 325 {
-                        0
-                    } else {
-                        17
-                    },
-                    false,
-                    true,
-                ); // C A T
-                mix_wav(&mut audio_mix, &kb_wavs[(f / 10) % kb_wavs.len()], t, 0.72);
-            }
-
-            // Smooth handover to Golden Shaded British Shorthair
-            if f == 372 {
-                anim.request_breed_change("lili-golden-kitten", true);
-                settings.breed = "lili-golden-kitten".into();
-                settings.keyboard_style = model::KeyboardStyle::Classic60;
-            }
-            for (idx, &(kf, code)) in golden_keys.iter().enumerate() {
-                if f == kf {
-                    anim.on_key_down(code, false, true);
-                    mix_wav(&mut audio_mix, &kb_wavs[idx % kb_wavs.len()], t, 0.72);
-                }
-            }
-
-            // Smooth handover to Kiki Ragdoll with Custom RGB Mechanical keyboard
-            if f == 510 {
-                anim.request_breed_change("kiki-ragdoll", true);
-                settings.breed = "kiki-ragdoll".into();
-                settings.keyboard_style = model::KeyboardStyle::RetroRgb;
-            }
-            if f == 564 || f == 574 || f == 584 {
-                anim.on_key_down(49, false, true); // Space
-                mix_wav(&mut audio_mix, &kb_wavs[0], t, 0.65);
             }
 
             let events = anim.tick(1.0 / fps as f64, false);

@@ -2,8 +2,36 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-# Avoid rustc strip corrupting LINKEDIT alignment on newer dyld.
-MACOSX_DEPLOYMENT_TARGET=13.0 CARGO_PROFILE_RELEASE_STRIP=none cargo build --release "$@"
+# Build a macOS Universal binary (Apple Silicon arm64 + Intel x86_64) when both Rust targets
+# are installed (or when OPENCLACK_UNIVERSAL=1); otherwise build for the host architecture.
+has_arm64=0
+has_x86_64=0
+if command -v rustup >/dev/null 2>&1; then
+  installed=$(rustup target list --installed)
+  case "$installed" in *aarch64-apple-darwin*) has_arm64=1 ;; esac
+  case "$installed" in *x86_64-apple-darwin*) has_x86_64=1 ;; esac
+fi
+
+want_universal="${OPENCLACK_UNIVERSAL:-auto}"
+if [ "$want_universal" = "1" ] || { [ "$want_universal" = "auto" ] && [ "$has_arm64" = "1" ] && [ "$has_x86_64" = "1" ]; }; then
+  # Avoid rustc strip corrupting LINKEDIT alignment on newer dyld.
+  MACOSX_DEPLOYMENT_TARGET=13.0 CARGO_PROFILE_RELEASE_STRIP=none cargo build --release --target aarch64-apple-darwin "$@"
+  MACOSX_DEPLOYMENT_TARGET=13.0 CARGO_PROFILE_RELEASE_STRIP=none cargo build --release --target x86_64-apple-darwin "$@"
+  mkdir -p build
+  cp target/aarch64-apple-darwin/release/OpenClack build/OpenClack-arm64
+  cp target/x86_64-apple-darwin/release/OpenClack build/OpenClack-x86_64
+  /usr/bin/strip -x build/OpenClack-arm64
+  /usr/bin/strip -x build/OpenClack-x86_64
+  lipo -create -output build/OpenClack-universal build/OpenClack-arm64 build/OpenClack-x86_64
+  lipo -info build/OpenClack-universal
+  bin_src="build/OpenClack-universal"
+  already_stripped=1
+else
+  MACOSX_DEPLOYMENT_TARGET=13.0 CARGO_PROFILE_RELEASE_STRIP=none cargo build --release "$@"
+  bin_src="target/release/OpenClack"
+  already_stripped=0
+fi
+
 sh tools/icons.sh
 
 app="release/OpenClack.app"
@@ -13,8 +41,10 @@ icon_name="OpenClack-$(shasum -a 256 build/icon.icns | cut -c1-12).icns"
 
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp target/release/OpenClack "$app/Contents/MacOS/OpenClack"
-/usr/bin/strip -x "$app/Contents/MacOS/OpenClack"
+cp "$bin_src" "$app/Contents/MacOS/OpenClack"
+if [ "$already_stripped" = "0" ]; then
+  /usr/bin/strip -x "$app/Contents/MacOS/OpenClack"
+fi
 cp build/icon.icns "$app/Contents/Resources/$icon_name"
 cp LICENSE "$app/Contents/Resources/"
 
