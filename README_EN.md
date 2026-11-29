@@ -112,11 +112,11 @@ Import with: /Applications/OpenClack.app/Contents/MacOS/OpenClack --import-cat "
 
 ## Inspiration, Third-Party Assets & Attribution
 
-- **Inspiration**: The desktop keyboard & mouse companion concept is inspired by **Clack**. OpenClack is an independent clean-room open-source implementation built from scratch in pure Rust + native AppKit.
+- **Inspiration**: The desktop keyboard & mouse companion concept is inspired by **[Chingyim/Clack-Clack](https://github.com/Chingyim/Clack-Clack)** — thanks to the original author for the delightful idea. OpenClack is an independent clean-room MIT-licensed implementation built from scratch in pure Rust + native AppKit.
 - **Source Code License**: OpenClack's source code is open source under the [MIT License](./LICENSE).
 - **Third-Party Companion Spritesheets (codex-pets.net)**:
   - The curated companion presets and online URL importer reference community spritesheets hosted on **[codex-pets.net](https://codex-pets.net/)**. Copyright and licensing for all companion artwork remain with their **respective creators and codex-pets.net**.
   - OpenClack **does not bundle, host, or redistribute** third-party spritesheet files in this repository or in release binaries (`.app` / `.dmg`). Spritesheets are fetched directly from the upstream source on demand into the user's local cache (`~/Library/Application Support/OpenClack/cats/`).
   - Preview screenshots and demo clips are shown solely to demonstrate compatibility. If you are a creator and would like your preset reference removed, please open a GitHub Issue and we will remove it promptly.
 - **Bundled Cat Handover Audio (CC0)**:
-  - The built-in realistic cat handover clips (`assets/cat-banter.wav`, `assets/cat-meow.wav`) are edited from **CC0 1.0 Public Domain** recordings on Wikimedia Commons (`Meow of a Siamese cat - freemaster2.wav` and `Maullido de gata hembra joven.ogg`). Mechanical keyboard and mouse click sounds are synthesized locally in Rust.
+  - The built-in cute cat handover clips (`assets/cat-banter.wav`, `assets/cat-meow.wav`) are edited from **CC0 1.0 Public Domain** audio on Freesound (Sounds #448084 and #813113). Mechanical keyboard and mouse click sounds are synthesized locally in Rust.
