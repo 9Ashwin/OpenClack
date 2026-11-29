@@ -23,8 +23,8 @@ mod mac {
             if let Some(proxy) = Retained::from_raw(CFNetworkCopySystemProxySettings()) {
                 config.setConnectionProxyDictionary(Some(&proxy));
             }
-            config.setTimeoutIntervalForRequest(15.0);
-            config.setTimeoutIntervalForResource(30.0);
+            config.setTimeoutIntervalForRequest(20.0);
+            config.setTimeoutIntervalForResource(90.0);
             let session = NSURLSession::sessionWithConfiguration(&config);
             let (tx, rx) = mpsc::channel();
             let completion = RcBlock::new(
@@ -66,7 +66,7 @@ mod mac {
             let task = session.downloadTaskWithURL_completionHandler(&nsurl, &completion);
             task.resume();
             let res = rx
-                .recv_timeout(Duration::from_secs(32))
+                .recv_timeout(Duration::from_secs(92))
                 .map_err(|_| "下载超时，请检查网络连接".to_string())?;
             session.finishTasksAndInvalidate();
             res
@@ -187,7 +187,7 @@ mod win {
         if session.0.is_null() {
             return Err("初始化 WinHTTP 失败".into());
         }
-        let _ = WinHttpSetTimeouts(session.0, 10_000, 10_000, 12_000, 25_000);
+        let _ = WinHttpSetTimeouts(session.0, 12_000, 12_000, 20_000, 90_000);
         let tls_flags: u32 =
             WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
         let _ = WinHttpSetOption(

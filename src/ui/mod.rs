@@ -54,6 +54,11 @@ pub(crate) struct DownloadResult {
     pub outcome: Result<String, String>,
 }
 
+pub(crate) enum UpdateEvent {
+    Checked(Result<Option<crate::updater::ReleaseInfo>, String>),
+    InstallReady(Result<(), String>),
+}
+
 pub(crate) struct AppState {
     pub settings: Settings,
     pub catalog: Catalog,
@@ -69,6 +74,9 @@ pub(crate) struct AppState {
     pub download_tx: Sender<DownloadResult>,
     pub download_rx: Receiver<DownloadResult>,
     pub downloading: HashSet<String>,
+    pub update_tx: Sender<UpdateEvent>,
+    pub update_rx: Receiver<UpdateEvent>,
+    pub update_status: crate::updater::UpdateStatus,
     pub last_tick: Instant,
     pub last_slow_poll: Instant,
     pub last_rotate: Instant,
@@ -122,6 +130,41 @@ impl AppState {
         });
     }
 
+    pub unsafe fn sync_update_ui(&self, mtm: MainThreadMarker) {
+        self.rebuild_tray(mtm);
+        if let Some(win) = &self.settings_window {
+            win.sync_update_status(&self.update_status, self.settings.use_english());
+        }
+    }
+
+    pub unsafe fn spawn_update_check(&mut self, mtm: MainThreadMarker, silent: bool) {
+        if self.update_status.is_busy() {
+            return;
+        }
+        if !silent {
+            self.update_status = crate::updater::UpdateStatus::Checking;
+            self.sync_update_ui(mtm);
+        }
+        let tx = self.update_tx.clone();
+        std::thread::spawn(move || {
+            let res = crate::updater::check_latest_release();
+            let _ = tx.send(UpdateEvent::Checked(res));
+        });
+    }
+
+    pub unsafe fn spawn_update_install(&mut self, mtm: MainThreadMarker) {
+        let Some(info) = self.update_status.available_release().cloned() else {
+            return;
+        };
+        self.update_status = crate::updater::UpdateStatus::Downloading(info.version.clone());
+        self.sync_update_ui(mtm);
+        let tx = self.update_tx.clone();
+        std::thread::spawn(move || {
+            let res = crate::updater::download_and_install_update(&info);
+            let _ = tx.send(UpdateEvent::InstallReady(res));
+        });
+    }
+
     pub unsafe fn rebuild_tray(&self, mtm: MainThreadMarker) {
         self.tray.rebuild(
             mtm,
@@ -129,6 +172,7 @@ impl AppState {
             &self.settings,
             &self.catalog,
             self.listener.is_some(),
+            self.update_status.available_release(),
         );
     }
 
@@ -196,6 +240,7 @@ impl AppState {
                 win.select_tab(t);
             }
             win.sync_dynamic_state(&self.settings, &self.catalog, self.listener.is_some());
+            win.sync_update_status(&self.update_status, self.settings.use_english());
             let app = NSApplication::sharedApplication(mtm);
             app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
             #[allow(deprecated)]
@@ -299,6 +344,42 @@ impl AppState {
                     if res.activate_after {
                         self.set_custom_status(&err);
                     }
+                }
+            }
+        }
+
+        while let Ok(ev) = self.update_rx.try_recv() {
+            match ev {
+                UpdateEvent::Checked(Ok(Some(info))) => {
+                    self.update_status = crate::updater::UpdateStatus::Available(info);
+                    self.sync_update_ui(mtm);
+                }
+                UpdateEvent::Checked(Ok(None)) => {
+                    // Only display "UpToDate" if user manually checked or status was Checking
+                    if matches!(self.update_status, crate::updater::UpdateStatus::Checking) {
+                        self.update_status = crate::updater::UpdateStatus::UpToDate;
+                        self.sync_update_ui(mtm);
+                    }
+                }
+                UpdateEvent::Checked(Err(err)) => {
+                    if matches!(self.update_status, crate::updater::UpdateStatus::Checking) {
+                        self.update_status = crate::updater::UpdateStatus::Error(err);
+                        self.sync_update_ui(mtm);
+                    }
+                }
+                UpdateEvent::InstallReady(Ok(())) => {
+                    let ver = match &self.update_status {
+                        crate::updater::UpdateStatus::Downloading(v) => v.clone(),
+                        _ => String::new(),
+                    };
+                    self.update_status = crate::updater::UpdateStatus::Installing(ver);
+                    self.sync_update_ui(mtm);
+                    NSApplication::sharedApplication(mtm).terminate(None);
+                    return;
+                }
+                UpdateEvent::InstallReady(Err(err)) => {
+                    self.update_status = crate::updater::UpdateStatus::Error(err);
+                    self.sync_update_ui(mtm);
                 }
             }
         }
@@ -454,6 +535,10 @@ define_class!(
                     return;
                 }
                 match tag {
+                    menu::TAG_INSTALL_UPDATE => with_state(|s| {
+                        s.open_settings(mtm, Some(3));
+                        s.spawn_update_install(mtm);
+                    }),
                     menu::TAG_OPEN_PERMISSIONS => with_state(|s| {
                         s.open_settings(mtm, Some(2));
                     }),
@@ -827,6 +912,16 @@ define_class!(
                         settings::CTRL_OPEN_REPO => {
                             platform::open_url(REPO_URL);
                         }
+                        settings::CTRL_AUTO_UPDATE => {
+                            s.settings.auto_check_updates = switch_on();
+                            s.save_settings();
+                        }
+                        settings::CTRL_CHECK_UPDATE => {
+                            s.spawn_update_check(mtm, false);
+                        }
+                        settings::CTRL_INSTALL_UPDATE => {
+                            s.spawn_update_install(mtm);
+                        }
                         _ => {}
                     }
                 });
@@ -1077,8 +1172,16 @@ pub fn run_app(open_settings_on_start: bool) {
 
         let (tx, rx) = mpsc::channel();
         let (download_tx, download_rx) = mpsc::channel();
+        let (update_tx, update_rx) = mpsc::channel();
         let listener = InputListener::start(tx.clone());
-        tray.rebuild(mtm, &delegate, &settings, &catalog, listener.is_some());
+        tray.rebuild(
+            mtm,
+            &delegate,
+            &settings,
+            &catalog,
+            listener.is_some(),
+            None,
+        );
 
         let mut state = AppState {
             settings,
@@ -1095,6 +1198,9 @@ pub fn run_app(open_settings_on_start: bool) {
             download_tx,
             download_rx,
             downloading: HashSet::new(),
+            update_tx,
+            update_rx,
+            update_status: crate::updater::UpdateStatus::Idle,
             last_tick: Instant::now(),
             last_slow_poll: Instant::now(),
             last_rotate: Instant::now(),
@@ -1120,6 +1226,10 @@ pub fn run_app(open_settings_on_start: bool) {
             && second_cat.source_url.contains("codex-pets.net")
         {
             state.spawn_codex_download(&second_cat.id, false);
+        }
+
+        if state.settings.auto_check_updates {
+            state.spawn_update_check(mtm, true);
         }
 
         STATE.with(|cell| *cell.borrow_mut() = Some(state));

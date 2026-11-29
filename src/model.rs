@@ -664,6 +664,7 @@ pub struct Settings {
     pub hide_in_fullscreen: bool,
     pub fullscreen_targets: Vec<TargetApp>,
     pub launch_at_login: bool,
+    pub auto_check_updates: bool,
     pub position: Option<WindowPosition>,
 }
 
@@ -698,6 +699,7 @@ impl Default for Settings {
             hide_in_fullscreen: true,
             fullscreen_targets: Vec::new(),
             launch_at_login: false,
+            auto_check_updates: true,
             position: None,
         }
     }

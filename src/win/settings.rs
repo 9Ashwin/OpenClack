@@ -119,6 +119,9 @@ pub enum SettingsAction {
     AddTargetApp,
     ClearTargetApps,
     ToggleLaunchAtLogin,
+    ToggleAutoUpdate,
+    CheckUpdates,
+    InstallUpdate,
     SetLanguage(String),
     CopyDiagnostics,
     OpenRepo,
@@ -714,6 +717,7 @@ impl SettingsWindow {
         settings: &Settings,
         catalog: &Catalog,
         listener_ok: bool,
+        update_status: &crate::updater::UpdateStatus,
     ) {
         let mut rc = RECT::default();
         if GetClientRect(self.hwnd, &mut rc).is_err() {
@@ -762,7 +766,7 @@ impl SettingsWindow {
             0 => self.draw_tab_companion(settings, &active_cat, thumb_path.as_deref()),
             1 => self.draw_tab_input(settings, listener_ok),
             2 => self.draw_tab_window(settings),
-            _ => self.draw_tab_about(settings),
+            _ => self.draw_tab_about(settings, update_status),
         }
 
         if self.rt.EndDraw(None, None).is_err() {
@@ -2017,7 +2021,11 @@ impl SettingsWindow {
         );
     }
 
-    unsafe fn draw_tab_about(&mut self, settings: &Settings) {
+    unsafe fn draw_tab_about(
+        &mut self,
+        settings: &Settings,
+        update_status: &crate::updater::UpdateStatus,
+    ) {
         let en = settings.use_english();
         let rx = SIDEBAR_W + 26.0;
         let rw = WIN_W - SIDEBAR_W - 52.0;
@@ -2030,16 +2038,17 @@ impl SettingsWindow {
                 "偏好与关于"
             },
             if en {
-                "Startup preferences, display language, and open-source project details."
+                "Startup preferences, automatic updates, display language, and project details."
             } else {
-                "开机启动、界面语言与开源许可及素材来源说明。"
+                "开机启动、自动检查更新、界面语言与开源说明。"
             },
         );
 
-        self.draw_card(rx, 80.0, rw, 108.0);
+        // Card 1: Startup, Auto-Update & Language
+        self.draw_card(rx, 80.0, rw, 152.0);
         self.draw_toggle_row(
             rx,
-            86.0,
+            84.0,
             rw,
             if en {
                 "Launch at Windows Startup"
@@ -2054,11 +2063,25 @@ impl SettingsWindow {
             settings.launch_at_login,
             SettingsAction::ToggleLaunchAtLogin,
         );
-        self.draw_divider(rx + 16.0, 136.0, rw - 32.0);
+        self.draw_divider(rx + 16.0, 130.0, rw - 32.0);
+        self.draw_toggle_row(
+            rx,
+            134.0,
+            rw,
+            if en {
+                "Check for Updates Automatically"
+            } else {
+                "启动时自动检查更新"
+            },
+            None,
+            settings.auto_check_updates,
+            SettingsAction::ToggleAutoUpdate,
+        );
+        self.draw_divider(rx + 16.0, 178.0, rw - 32.0);
         self.draw_text(
             if en { "Language" } else { "界面语言" },
             rx + 18.0,
-            146.0,
+            188.0,
             120.0,
             28.0,
             13.0,
@@ -2075,7 +2098,7 @@ impl SettingsWindow {
             let active = settings.language == *code;
             self.draw_chip(
                 rx + rw - 270.0 + i as f64 * 86.0,
-                146.0,
+                188.0,
                 80.0,
                 28.0,
                 label,
@@ -2084,15 +2107,76 @@ impl SettingsWindow {
             );
         }
 
-        // About card
-        self.draw_card(rx, 204.0, rw, 214.0);
+        // Card 2: Software Update (1-click download & restart)
+        self.draw_text(
+            if en {
+                "SOFTWARE UPDATE"
+            } else {
+                "软件更新"
+            },
+            rx + 4.0,
+            242.0,
+            200.0,
+            18.0,
+            11.5,
+            1,
+            0,
+            c_hex(0x6B7280, 1.0),
+        );
+        self.draw_card(rx, 264.0, rw, 94.0);
+        let status_col = match update_status {
+            crate::updater::UpdateStatus::Available(_) => 0x2563EB,
+            crate::updater::UpdateStatus::UpToDate => 0x16A34A,
+            crate::updater::UpdateStatus::Error(_) => 0xDC2626,
+            _ => 0x374151,
+        };
+        let status_text = update_status.summary_text(en);
+        self.draw_text(
+            &status_text,
+            rx + 18.0,
+            276.0,
+            rw - 36.0,
+            22.0,
+            12.5,
+            1,
+            0,
+            c_hex(status_col, 1.0),
+        );
+        self.draw_button(
+            rx + 18.0,
+            312.0,
+            116.0,
+            28.0,
+            if en { "Check Updates" } else { "检查更新" },
+            false,
+            SettingsAction::CheckUpdates,
+        );
+        if let Some(rel) = update_status.available_release() {
+            let label = if en {
+                format!("Update to v{} & Restart", rel.version)
+            } else {
+                format!("一键更新 v{} 并重启", rel.version)
+            };
+            self.draw_button(
+                rx + 146.0,
+                312.0,
+                192.0,
+                28.0,
+                &label,
+                true,
+                SettingsAction::InstallUpdate,
+            );
+        }
+
+        // Card 3: About
+        self.draw_card(rx, 374.0, rw, 214.0);
         self.draw_text(
             &format!(
                 "OpenClack v{} · Windows 10/11 Native (x64)",
                 env!("CARGO_PKG_VERSION")
             ),
             rx + 18.0,
-            222.0,
+            392.0,
             rw - 36.0,
             24.0,
             14.5,
@@ -2107,7 +2191,7 @@ impl SettingsWindow {
                 "100% 纯 Rust 原生打造（Win32 + Direct2D + DirectWrite + WinMM + Raw Input），零 Electron / 零 WebView，所有键鼠状态仅在内存中驱动动画，不落盘不上传。"
             },
             rx + 18.0,
-            254.0,
+            424.0,
             rw - 36.0,
             42.0,
             12.0,
@@ -2117,14 +2201,14 @@ impl SettingsWindow {
         );
         self.draw_text(
             if en {
-                "Third-party companion spritesheets are fetched on demand from codex-pets.net (copyright remains with their respective creators)."
+                "Third-party assets: 8 bundled and online companion sprites originate from codex-pets.net (copyright remains with their respective creators)."
             } else {
-                "第三方素材声明：预设与在线伙伴图集按需从 codex-pets.net 加载，版权归各原作者所有，本软件不内置分发。"
+                "第三方素材声明：内置 8 款及在线导入伙伴图集源自 codex-pets.net，版权归各原作者所有。"
             },
             rx + 18.0,
-            302.0,
+            472.0,
             rw - 36.0,
-            48.0,
+            44.0,
             11.5,
             0,
             0,
@@ -2132,7 +2216,7 @@ impl SettingsWindow {
         );
         self.draw_button(
             rx + 18.0,
-            366.0,
+            536.0,
             148.0,
             28.0,
             if en {
@@ -2145,7 +2229,7 @@ impl SettingsWindow {
         );
         self.draw_button(
             rx + 178.0,
-            366.0,
+            536.0,
             168.0,
             28.0,
             if en {

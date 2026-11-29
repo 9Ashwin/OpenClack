@@ -119,6 +119,7 @@ impl PetCanvasView {
                 &state.settings,
                 &state.catalog,
                 state.listener.is_some(),
+                state.update_status.available_release(),
             ));
         });
         if let Some(ctx_menu) = built {

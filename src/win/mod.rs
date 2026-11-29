@@ -61,6 +61,11 @@ struct DownloadResult {
     outcome: Result<String, String>,
 }
 
+enum UpdateEvent {
+    Checked(Result<Option<crate::updater::ReleaseInfo>, String>),
+    InstallReady(Result<(), String>),
+}
+
 struct AppState {
     settings: Settings,
     catalog: Catalog,
@@ -76,6 +81,9 @@ struct AppState {
     download_tx: Sender<DownloadResult>,
     download_rx: Receiver<DownloadResult>,
     downloading: HashSet<String>,
+    update_tx: Sender<UpdateEvent>,
+    update_rx: Receiver<UpdateEvent>,
+    update_status: crate::updater::UpdateStatus,
     dragging: bool,
     drag_offset_x: i32,
     drag_offset_y: i32,
@@ -92,6 +100,7 @@ struct PreviewSettingsCtx {
     win: SettingsWindow,
     settings: Settings,
     catalog: Catalog,
+    update_status: crate::updater::UpdateStatus,
 }
 
 thread_local! {
@@ -159,6 +168,41 @@ impl AppState {
                 activate_after,
                 outcome,
             });
+        });
+    }
+
+    unsafe fn spawn_update_check(&mut self, silent: bool) {
+        if self.update_status.is_busy() {
+            return;
+        }
+        if !silent {
+            self.update_status = crate::updater::UpdateStatus::Checking;
+            if let Some(w) = &self.settings_window {
+                w.request_repaint();
+            }
+        }
+        let tx = self.update_tx.clone();
+        std::thread::spawn(move || {
+            let res = crate::updater::check_latest_release();
+            let _ = tx.send(UpdateEvent::Checked(res));
+        });
+    }
+
+    unsafe fn spawn_update_install(&mut self) {
+        let Some(release) = self.update_status.available_release().cloned() else {
+            return;
+        };
+        if self.update_status.is_busy() {
+            return;
+        }
+        self.update_status = crate::updater::UpdateStatus::Downloading(release.version.clone());
+        if let Some(w) = &self.settings_window {
+            w.request_repaint();
+        }
+        let tx = self.update_tx.clone();
+        std::thread::spawn(move || {
+            let res = crate::updater::download_and_install_update(&release);
+            let _ = tx.send(UpdateEvent::InstallReady(res));
         });
     }
 
@@ -320,6 +364,53 @@ impl AppState {
             }
         }
 
+        while let Ok(ev) = self.update_rx.try_recv() {
+            match ev {
+                UpdateEvent::Checked(Ok(Some(release))) => {
+                    let tip = format!("OpenClack (新版本 v{} 可用)", release.version);
+                    self.tray.set_tooltip(&tip);
+                    self.update_status = crate::updater::UpdateStatus::Available(release);
+                    if let Some(w) = &self.settings_window {
+                        w.request_repaint();
+                    }
+                }
+                UpdateEvent::Checked(Ok(None)) => {
+                    if !matches!(self.update_status, crate::updater::UpdateStatus::Idle) {
+                        self.update_status = crate::updater::UpdateStatus::UpToDate;
+                        if let Some(w) = &self.settings_window {
+                            w.request_repaint();
+                        }
+                    }
+                }
+                UpdateEvent::Checked(Err(err)) => {
+                    if !matches!(self.update_status, crate::updater::UpdateStatus::Idle) {
+                        self.update_status = crate::updater::UpdateStatus::Error(err);
+                        if let Some(w) = &self.settings_window {
+                            w.request_repaint();
+                        }
+                    }
+                }
+                UpdateEvent::InstallReady(Ok(())) => {
+                    let ver = match &self.update_status {
+                        crate::updater::UpdateStatus::Downloading(v) => v.clone(),
+                        _ => String::new(),
+                    };
+                    self.update_status = crate::updater::UpdateStatus::Installing(ver);
+                    if let Some(w) = &self.settings_window {
+                        w.request_repaint();
+                    }
+                    // Quit cleanly so the detached Windows updater swaps the binary and relaunches OpenClack.
+                    PostQuitMessage(0);
+                }
+                UpdateEvent::InstallReady(Err(err)) => {
+                    self.update_status = crate::updater::UpdateStatus::Error(err);
+                    if let Some(w) = &self.settings_window {
+                        w.request_repaint();
+                    }
+                }
+            }
+        }
+
         let events = self.anim.tick(dt, self.settings.reduced_motion);
         if events.play_duel_sound && self.settings.duel_voice {
             if let Some(h) = &self.anim.handover {
@@ -434,6 +525,11 @@ impl AppState {
                 // Handled outside `with_state` so ShowWindow -> WM_PAINT never hits an active RefCell borrow
                 let _ = PostMessageW(self.pet.hwnd, tray::WM_OPEN_SETTINGS, WPARAM(0), LPARAM(0));
             }
+            tray::CMD_INSTALL_UPDATE => {
+                // Open About / Updates tab (1-indexed WPARAM = 4 => tab 3) outside `with_state`, and start downloading!
+                let _ = PostMessageW(self.pet.hwnd, tray::WM_OPEN_SETTINGS, WPARAM(4), LPARAM(0));
+                self.spawn_update_install();
+            }
             tray::CMD_TOGGLE_PAUSE => {
                 self.settings.paused = !self.settings.paused;
                 self.save_settings();
@@ -488,8 +584,14 @@ unsafe fn open_settings_outside_state(tab: Option<usize>) {
 }
 
 unsafe fn show_context_menu_outside_state(hwnd: HWND) {
-    if let Some((settings, catalog)) = with_state(|s| (s.settings.clone(), s.catalog.clone())) {
-        tray::show_context_menu(hwnd, &settings, &catalog);
+    if let Some((settings, catalog, update_avail)) = with_state(|s| {
+        (
+            s.settings.clone(),
+            s.catalog.clone(),
+            s.update_status.available_release().cloned(),
+        )
+    }) {
+        tray::show_context_menu(hwnd, &settings, &catalog, update_avail.as_ref());
     }
 }
 
@@ -514,7 +616,12 @@ unsafe extern "system" fn pet_wnd_proc(
             LRESULT(0)
         }
         tray::WM_OPEN_SETTINGS => {
-            open_settings_outside_state(None);
+            let tab = if wparam.0 > 0 {
+                Some(wparam.0 - 1)
+            } else {
+                None
+            };
+            open_settings_outside_state(tab);
             LRESULT(0)
         }
         WM_COMMAND => {
@@ -789,6 +896,15 @@ unsafe fn dispatch_settings_action(hwnd: HWND, action: SettingsAction) {
                     s.save_settings();
                 }
             }
+            SettingsAction::ToggleAutoUpdate => {
+                s.settings.auto_check_updates = !s.settings.auto_check_updates;
+                s.save_settings();
+                if s.settings.auto_check_updates {
+                    s.spawn_update_check(true);
+                }
+            }
+            SettingsAction::CheckUpdates => s.spawn_update_check(false),
+            SettingsAction::InstallUpdate => s.spawn_update_install(),
             SettingsAction::SetLanguage(lang) => {
                 if s.settings.language != lang {
                     s.settings.language = lang;
@@ -836,7 +952,13 @@ unsafe extern "system" fn settings_wnd_proc(
             let hdc = HDC(wparam.0 as *mut core::ffi::c_void);
             let painted = with_state(|s| {
                 if let Some(w) = s.settings_window.as_mut() {
-                    w.paint(hdc, &s.settings, &s.catalog, s.listener.is_some());
+                    w.paint(
+                        hdc,
+                        &s.settings,
+                        &s.catalog,
+                        s.listener.is_some(),
+                        &s.update_status,
+                    );
                     true
                 } else {
                     false
@@ -845,7 +967,8 @@ unsafe extern "system" fn settings_wnd_proc(
             .unwrap_or(false);
             if !painted {
                 with_preview(|p| {
-                    p.win.paint(hdc, &p.settings, &p.catalog, true);
+                    p.win
+                        .paint(hdc, &p.settings, &p.catalog, true, &p.update_status);
                 });
             }
             LRESULT(0)
@@ -855,7 +978,13 @@ unsafe extern "system" fn settings_wnd_proc(
             let hdc = BeginPaint(hwnd, &mut ps);
             let mut painted = with_state(|s| {
                 if let Some(w) = s.settings_window.as_mut() {
-                    w.paint(hdc, &s.settings, &s.catalog, s.listener.is_some());
+                    w.paint(
+                        hdc,
+                        &s.settings,
+                        &s.catalog,
+                        s.listener.is_some(),
+                        &s.update_status,
+                    );
                     true
                 } else {
                     false
@@ -864,7 +993,8 @@ unsafe extern "system" fn settings_wnd_proc(
             .unwrap_or(false);
             if !painted {
                 painted = with_preview(|p| {
-                    p.win.paint(hdc, &p.settings, &p.catalog, true);
+                    p.win
+                        .paint(hdc, &p.settings, &p.catalog, true, &p.update_status);
                     true
                 })
                 .unwrap_or(false);
@@ -1070,6 +1200,7 @@ pub fn run_app(open_settings_on_start: bool) {
 
         let (tx, rx) = mpsc::channel();
         let (download_tx, download_rx) = mpsc::channel();
+        let (update_tx, update_rx) = mpsc::channel();
         let listener = InputListener::start(tx);
 
         let mut state = AppState {
@@ -1086,6 +1217,9 @@ pub fn run_app(open_settings_on_start: bool) {
             download_tx,
             download_rx,
             downloading: HashSet::new(),
+            update_tx,
+            update_rx,
+            update_status: crate::updater::UpdateStatus::Idle,
             dragging: false,
             drag_offset_x: 0,
             drag_offset_y: 0,
@@ -1097,6 +1231,10 @@ pub fn run_app(open_settings_on_start: bool) {
             needs_present: true,
             last_download_error: String::new(),
         };
+
+        if state.settings.auto_check_updates {
+            state.spawn_update_check(true);
+        }
 
         // Prefetch active realistic cat (plus a second one for instant handover!)
         let active_cat = state.catalog.cat_by_id(&state.settings.breed).clone();
@@ -1242,6 +1380,16 @@ pub fn render_preview_suite(dir: &std::path::Path) -> Result<(), String> {
                     win: sw,
                     settings: settings.clone(),
                     catalog: catalog.clone(),
+                    update_status: crate::updater::UpdateStatus::Available(
+                        crate::updater::ReleaseInfo {
+                            tag: "v0.2.3".into(),
+                            version: "0.2.3".into(),
+                            asset_name: "OpenClack-Windows-x64.exe".into(),
+                            asset_url: "https://github.com/9Ashwin/OpenClack/releases/latest"
+                                .into(),
+                            html_url: "https://github.com/9Ashwin/OpenClack/releases/latest".into(),
+                        },
+                    ),
                 });
             });
             let pump = || {
@@ -1272,6 +1420,10 @@ pub fn render_preview_suite(dir: &std::path::Path) -> Result<(), String> {
             pump();
             let _ =
                 SettingsWindow::capture_hwnd_png(sw_hwnd, &dir.join("win-06-settings-input.png"));
+            with_preview(|p| p.win.select_tab(3));
+            pump();
+            let _ =
+                SettingsWindow::capture_hwnd_png(sw_hwnd, &dir.join("win-07-settings-about.png"));
             with_preview(|p| p.win.destroy());
             PREVIEW_CTX.with(|cell| {
                 *cell.borrow_mut() = None;

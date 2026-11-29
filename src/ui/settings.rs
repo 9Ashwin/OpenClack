@@ -57,6 +57,9 @@ pub const CTRL_REQ_ACCESSIBILITY: isize = 3405;
 
 pub const CTRL_COPY_DIAG: isize = 3501;
 pub const CTRL_OPEN_REPO: isize = 3502;
+pub const CTRL_AUTO_UPDATE: isize = 3503;
+pub const CTRL_CHECK_UPDATE: isize = 3504;
+pub const CTRL_INSTALL_UPDATE: isize = 3505;
 pub const CTRL_QUIT_APP: isize = 3599;
 
 const WIN_W: f64 = 840.0;
@@ -265,6 +268,8 @@ pub struct SettingsWindow {
     pub privacy_switch: Retained<NSSwitch>,
     pub show_pet_switch: Retained<NSSwitch>,
     pub click_through_switch: Retained<NSSwitch>,
+    pub update_status_label: Retained<NSTextField>,
+    pub install_update_btn: Retained<NSButton>,
 }
 
 impl SettingsWindow {
@@ -466,7 +471,7 @@ impl SettingsWindow {
             active_tab: 0,
             nav_pills,
             scroll,
-            panes: [comp.pane, inp.pane, wp.pane, prefs],
+            panes: [comp.pane, inp.pane, wp.pane, prefs.pane],
             sidebar_badge,
             companion_preview: comp.preview,
             companion_name_label: comp.name_label,
@@ -486,6 +491,8 @@ impl SettingsWindow {
             privacy_switch: wp.privacy_switch,
             show_pet_switch: wp.show_pet_switch,
             click_through_switch: wp.click_through_switch,
+            update_status_label: prefs.update_status_label,
+            install_update_btn: prefs.install_update_btn,
         };
         win.select_tab(0);
         let _ = win.window.makeFirstResponder(None);
@@ -520,6 +527,24 @@ impl SettingsWindow {
             }
         }
         let _ = self.window.makeFirstResponder(None);
+    }
+
+    pub unsafe fn sync_update_status(&self, status: &crate::updater::UpdateStatus, en: bool) {
+        self.update_status_label
+            .setStringValue(&NSString::from_str(&status.summary_text(en)));
+        if let Some(rel) = status.available_release() {
+            let label = if en {
+                format!("Update to v{} & Restart", rel.version)
+            } else {
+                format!("一键更新 v{} 并重启", rel.version)
+            };
+            self.install_update_btn
+                .setTitle(&NSString::from_str(&label));
+            self.install_update_btn.setHidden(false);
+            self.install_update_btn.setEnabled(true);
+        } else {
+            self.install_update_btn.setHidden(true);
+        }
     }
 
     pub unsafe fn sync_dynamic_state(
@@ -2018,18 +2043,24 @@ unsafe fn build_window_privacy_pane(
     }
 }
 
-/// Tab 3: Preferences & About (Launch at Login, Language, Diagnostics, Open Source)
+struct PreferencesPaneHandles {
+    pane: Retained<FlippedView>,
+    update_status_label: Retained<NSTextField>,
+    install_update_btn: Retained<NSButton>,
+}
+
+/// Tab 3: Preferences, Software Update & About
 unsafe fn build_preferences_pane(
     mtm: MainThreadMarker,
     delegate: &AppDelegate,
     settings: &Settings,
     en: bool,
-) -> Retained<FlippedView> {
+) -> PreferencesPaneHandles {
     let pad = 28.0;
     let card_w = CONTENT_W - pad * 2.0 - 16.0;
     let pane = FlippedView::new(
         mtm,
-        NSRect::new(NSPoint::ZERO, NSSize::new(CONTENT_W - 16.0, 560.0)),
+        NSRect::new(NSPoint::ZERO, NSSize::new(CONTENT_W - 16.0, 680.0)),
     );
     let mut y = 24.0;
 
@@ -2042,9 +2073,9 @@ unsafe fn build_preferences_pane(
             "偏好与关于"
         },
         if en {
-            "Startup behavior, display language, diagnostics, and open-source info."
+            "Startup behavior, automatic updates, display language, and project info."
         } else {
-            "启动项、界面语言、诊断信息与开源说明。"
+            "启动项、自动检查更新、界面语言与开源说明。"
         },
         pad,
         y,
@@ -2055,7 +2086,7 @@ unsafe fn build_preferences_pane(
     // Card 1: General Preferences
     let card_pref = CardView::new(
         mtm,
-        NSRect::new(NSPoint::new(pad, y), NSSize::new(card_w, 108.0)),
+        NSRect::new(NSPoint::new(pad, y), NSSize::new(card_w, 158.0)),
     );
     pane.addSubview(&card_pref);
 
@@ -2084,15 +2115,40 @@ unsafe fn build_preferences_pane(
     add_row_title(
         mtm,
         &card_pref,
-        if en { "Language" } else { "界面语言" },
+        if en {
+            "Check for Updates Automatically"
+        } else {
+            "启动时自动检查更新"
+        },
         None,
         60.0,
+        card_w - 80.0,
+    );
+    card_pref.addSubview(&make_switch(
+        mtm,
+        delegate,
+        card_w - 56.0,
+        68.0,
+        settings.auto_check_updates,
+        CTRL_AUTO_UPDATE,
+    ));
+    add_divider(mtm, &card_pref, 104.0, card_w);
+
+    add_row_title(
+        mtm,
+        &card_pref,
+        if en { "Language" } else { "界面语言" },
+        None,
+        110.0,
         160.0,
     );
     let lang_popup = make_popup(
         mtm,
         delegate,
-        NSRect::new(NSPoint::new(card_w - 170.0, 68.0), NSSize::new(152.0, 26.0)),
+        NSRect::new(
+            NSPoint::new(card_w - 170.0, 118.0),
+            NSSize::new(152.0, 26.0),
+        ),
         CTRL_LANGUAGE,
     );
     for it in [
@@ -2109,9 +2165,63 @@ unsafe fn build_preferences_pane(
     };
     lang_popup.selectItemAtIndex(lang_idx);
     card_pref.addSubview(&lang_popup);
-    y += 128.0;
+    y += 176.0;
 
-    // Card 2: About
+    // Card 2: Software Updates (1-click download & restart)
+    add_section_header(
+        mtm,
+        &pane,
+        if en {
+            "Software Update"
+        } else {
+            "软件更新"
+        },
+        pad,
+        y,
+    );
+    y += 24.0;
+    let card_upd = CardView::new(
+        mtm,
+        NSRect::new(NSPoint::new(pad, y), NSSize::new(card_w, 92.0)),
+    );
+    pane.addSubview(&card_upd);
+    let update_status_label = add_label(
+        mtm,
+        &card_upd,
+        &crate::updater::UpdateStatus::Idle.summary_text(en),
+        NSRect::new(NSPoint::new(16.0, 14.0), NSSize::new(card_w - 32.0, 20.0)),
+        12.5,
+        false,
+        false,
+    );
+    card_upd.addSubview(&make_button(
+        mtm,
+        delegate,
+        if en {
+            "Check for Updates"
+        } else {
+            "检查更新"
+        },
+        NSRect::new(NSPoint::new(16.0, 48.0), NSSize::new(124.0, 28.0)),
+        CTRL_CHECK_UPDATE,
+    ));
+    let install_update_btn = make_button(
+        mtm,
+        delegate,
+        if en {
+            "Update & Restart"
+        } else {
+            "一键更新并重启"
+        },
+        NSRect::new(NSPoint::new(150.0, 48.0), NSSize::new(178.0, 28.0)),
+        CTRL_INSTALL_UPDATE,
+    );
+    install_update_btn.setKeyEquivalent(ns_string!("\r"));
+    install_update_btn.setHidden(true);
+    card_upd.addSubview(&install_update_btn);
+    y += 112.0;
+
+    // Card 3: About
     add_section_header(mtm, &pane, if en { "About" } else { "关于" }, pad, y);
     y += 24.0;
     let card_about = CardView::new(
@@ -2149,9 +2259,9 @@ unsafe fn build_preferences_pane(
         mtm,
         &card_about,
         if en {
-            "Third-party assets: companion sprites are fetched on demand from codex-pets.net (copyright remains with their respective creators)."
+            "Third-party assets: bundled and online companion sprites originate from codex-pets.net (copyright remains with their respective creators)."
         } else {
-            "第三方素材声明：预设及在线伙伴图集按需从 codex-pets.net 加载，版权归各原作者所有，本软件不内置分发。"
+            "第三方素材声明：内置 8 款及在线导入伙伴图集源自 codex-pets.net，版权归各原作者所有。"
         },
         NSRect::new(NSPoint::new(16.0, 82.0), NSSize::new(card_w - 32.0, 42.0)),
         11.0,
@@ -2186,7 +2296,11 @@ unsafe fn build_preferences_pane(
         CTRL_OPEN_REPO,
     ));
 
-    pane
+    PreferencesPaneHandles {
+        pane,
+        update_status_label,
+        install_update_btn,
+    }
 }
 
 unsafe fn add_page_header(

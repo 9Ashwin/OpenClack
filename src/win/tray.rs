@@ -36,6 +36,7 @@ pub const CMD_OPEN_SETTINGS: u16 = 1002;
 pub const CMD_TOGGLE_PAUSE: u16 = 1003;
 pub const CMD_TOGGLE_PRIVACY: u16 = 1004;
 pub const CMD_TOGGLE_SHOW_DESK: u16 = 1010;
+pub const CMD_INSTALL_UPDATE: u16 = 1011;
 pub const CMD_TOGGLE_CLICK_THROUGH: u16 = 1005;
 pub const CMD_RECENTER: u16 = 1006;
 pub const CMD_COPY_DIAG: u16 = 1007;
@@ -170,7 +171,12 @@ impl Drop for TrayIcon {
 }
 
 /// Show the shared native popup menu at the current cursor position.
-pub unsafe fn show_context_menu(hwnd: HWND, settings: &Settings, catalog: &Catalog) {
+pub unsafe fn show_context_menu(
+    hwnd: HWND,
+    settings: &Settings,
+    catalog: &Catalog,
+    update_available: Option<&crate::updater::ReleaseInfo>,
+) {
     let en = settings.use_english();
     let Ok(menu) = CreatePopupMenu() else {
         return;
@@ -181,6 +187,16 @@ pub unsafe fn show_context_menu(hwnd: HWND, settings: &Settings, catalog: &Catal
         let flags = MF_STRING | if checked { MF_CHECKED } else { MF_UNCHECKED };
         let _ = AppendMenuW(m, flags, id as usize, PCWSTR(w.as_ptr()));
     };
+
+    if let Some(rel) = update_available {
+        let title = if en {
+            format!("✨ Update to v{} (Restart)", rel.version)
+        } else {
+            format!("✨ 发现新版本 v{} · 一键更新重启", rel.version)
+        };
+        add_str(menu, CMD_INSTALL_UPDATE, &title, false);
+        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+    }
 
     add_str(
         menu,

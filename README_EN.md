@@ -77,6 +77,7 @@
 | **Calm & Low CPU** | Cached static keyboard base + complete-cycle calm animation pacing + near-zero idle CPU when hands are off the desk |
 | **Privacy First** | macOS listen-only `CGEventTap` / Windows read-only `Raw Input` (`RIDEV_INPUTSINK`); strictly in-memory, zero keystroke logging or telemetry; macOS auto-hides feedback during Secure Input |
 | **Fullscreen Courtesy** | Both platforms auto-hide over fullscreen apps in your list; Click-Through mode resets on restart so the pet is never stuck |
+| **Auto-Update** | Built-in background update checks against GitHub Releases plus 1-click verified download, atomic self-replace, and automatic restart on both macOS & Windows |
 
 ---
 

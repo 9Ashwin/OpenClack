@@ -12,6 +12,7 @@ pub const TAG_RECENTER: isize = 1006;
 pub const TAG_COPY_DIAG: isize = 1007;
 pub const TAG_QUIT: isize = 1008;
 pub const TAG_OPEN_PERMISSIONS: isize = 1009;
+pub const TAG_INSTALL_UPDATE: isize = 1011;
 pub const TAG_BREED_BASE: isize = 2000;
 
 pub struct TrayMenu {
@@ -29,6 +30,7 @@ impl TrayMenu {
             &Settings::default(),
             &Catalog::load(&app_support_dir()),
             false,
+            None,
         );
         tray
     }
@@ -40,6 +42,7 @@ impl TrayMenu {
         settings: &Settings,
         catalog: &Catalog,
         listener_connected: bool,
+        update_available: Option<&crate::updater::ReleaseInfo>,
     ) {
         let cat = catalog.cat_by_id(&settings.breed);
         if let Some(button) = self.status_item.button(mtm) {
@@ -54,7 +57,14 @@ impl TrayMenu {
             })));
         }
 
-        let menu = build_app_menu(mtm, delegate, settings, catalog, listener_connected);
+        let menu = build_app_menu(
+            mtm,
+            delegate,
+            settings,
+            catalog,
+            listener_connected,
+            update_available,
+        );
         self.status_item.setMenu(Some(&menu));
     }
 }
@@ -66,10 +76,21 @@ pub unsafe fn build_app_menu(
     settings: &Settings,
     catalog: &Catalog,
     listener_connected: bool,
+    update_available: Option<&crate::updater::ReleaseInfo>,
 ) -> Retained<NSMenu> {
     let en = settings.use_english();
     let menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), ns_string!("OpenClack"));
     menu.setAutoenablesItems(false);
+
+    if let Some(rel) = update_available {
+        let title = if en {
+            format!("✨ Update to v{} (Restart)", rel.version)
+        } else {
+            format!("✨ 发现新版本 v{} · 一键更新重启", rel.version)
+        };
+        add_item(mtm, &menu, delegate, &title, TAG_INSTALL_UPDATE, false);
+        menu.addItem(&NSMenuItem::separatorItem(mtm));
+    }
 
     if !listener_connected {
         add_item(

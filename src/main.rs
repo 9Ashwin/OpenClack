@@ -10,6 +10,7 @@ mod platform;
 mod render;
 #[cfg(target_os = "macos")]
 mod ui;
+mod updater;
 #[cfg(target_os = "windows")]
 mod win;
 
