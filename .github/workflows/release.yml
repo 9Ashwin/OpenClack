@@ -145,10 +145,13 @@ jobs:
               --notes-file release-notes.md
           fi
       - name: Sync Homebrew Tap (9Ashwin/homebrew-tap)
-        if: ${{ secrets.HOMEBREW_TAP_TOKEN != '' }}
         env:
           TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: |
+          if [ -z "${TAP_TOKEN:-}" ]; then
+            echo "HOMEBREW_TAP_TOKEN not configured; run tools/update-homebrew-cask.sh manually to sync 9Ashwin/homebrew-tap."
+            exit 0
+          fi
           TAG="${GITHUB_REF#refs/tags/}"
           VERSION="${TAG#v}"
           SHA256="$(sha256sum artifacts/openclack-macos-universal/OpenClack-macOS-Universal.dmg | awk '{print $1}')"
