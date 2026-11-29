@@ -632,7 +632,7 @@ impl WinRenderer {
                 self.draw_keyboard(base_mat, anim, settings, palette);
             }
             self.rt.SetTransform(&base_mat);
-            if settings.show_key_bubbles && !settings.privacy_mode {
+            if !pure_pet && settings.show_key_bubbles && !settings.privacy_mode {
                 self.draw_bubbles(anim, cat_persp);
             }
         }

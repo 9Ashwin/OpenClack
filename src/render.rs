@@ -270,8 +270,8 @@ pub unsafe fn draw_scene(
             draw_mouse(anim, anim.mouse_blend > 0.2, palette, cat_persp);
             draw_keyboard(anim, settings, palette);
         }
-        // Top layer: floating keycap / mouse-click bubbles (always upright readable text)
-        if settings.show_key_bubbles && !settings.privacy_mode {
+        // Top layer: floating keycap / mouse-click bubbles (hidden automatically in Pure Pet Mode)
+        if !pure_pet && settings.show_key_bubbles && !settings.privacy_mode {
             draw_bubbles(anim, cat_persp);
         }
     }
