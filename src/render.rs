@@ -1237,7 +1237,8 @@ unsafe fn draw_custom_companion(
                                 .or_else(|| sprite.pick_cell(4, frame))
                         }
                         SpriteClipKind::Typing => {
-                            let frame = ((anim.sprite_clip_time * TYPING_CLIP_FPS) as usize).min(5);
+                            let sub = ((anim.sprite_clip_time * TYPING_CLIP_FPS) as usize).min(1);
+                            let frame = (anim.typing_beat * 2 + sub) % 6;
                             sprite
                                 .pick_cell(6, frame)
                                 .or_else(|| sprite.pick_cell(3, frame))

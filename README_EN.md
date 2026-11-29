@@ -21,7 +21,7 @@
 <p align="center">
   <img src="./docs/images/demo-preview.gif" alt="OpenClack realistic gray tuxedo cat typing and mouse click sync demo" width="680" />
   <br/>
-  <sub>▲ Fluffy Gray Tuxedo · Real-time typing & key bubbles · 16-direction cursor tracking · Left/Right click highlights</sub>
+  <sub>▲ Fluffy Gray Tuxedo · Real-time typing & key bubbles · 16-direction cursor tracking · Left/Right click highlights · Window drag-lift pose</sub>
 </p>
 
 > **Why OpenClack?** — Built with 100% native Rust (macOS AppKit & Windows Win32/Direct2D — zero Electron, zero WebView), OpenClack pairs lively companionship with calm focus: defaults to a natural **user-facing desk perspective** (upright keyboard + right-hand mouse, with 1-click flip to companion view), plays calm complete-cycle animations so fast typing never feels frantic, tracks your cursor across 16 directions, plays a crisp duck-out & paw-wave handover when switching companions, and rests quietly still with minimal CPU whenever your hands are off the desk.
@@ -59,9 +59,9 @@
 | :---: | :---: |
 | <img src="./docs/images/settings-companion.png" alt="Companion settings" width="100%" /> | <img src="./docs/images/settings-input.png" alt="Input and sound settings" width="100%" /> |
 
-### 4. Cute CC0 Cat Handover Audio & Tactile Mechanical Acoustics
+### 4. Cute Cat Handover Audio & Tactile Mechanical Acoustics
 - **Keyboard & Mouse Acoustics**: Pure-Rust synthesized mechanical switches (**MX Clear, Linear Red, Clicky Blue, Topre Thock**) and mouse microswitches, plus custom `.wav` packs.
-- **Cute Cat Handover Sound**: Cat companions play a CC0 kitten meow (`assets/cat-meow.wav`, automatically falling back to **Soft Chime** for non-cat companions), alongside chime, crisp tone, and playful arcade chord presets with instant audition and per-pet `sounds/voices/<pet-id>.wav` overrides.
+- **Cute Cat Handover Sound**: Cat companions play a cute kitten meow (automatically falling back to **Soft Chime** for non-cat companions), alongside chime, crisp tone, and playful arcade chord presets with instant audition and per-pet `sounds/voices/<pet-id>.wav` overrides.
 
 ---
 
@@ -123,13 +123,15 @@ Want your own real cat or character on your desktop?
 <summary>Expand: Prompt template to turn a pet photo into an OpenClack companion</summary>
 
 ```text
-Using my uploaded pet/character photo, create a transparent-background desktop companion asset for OpenClack (do NOT draw a desk, monitor, or keyboard):
+Using my uploaded pet/character photo, create a transparent-background desktop companion asset for OpenClack (macOS & Windows — do NOT draw a desk, monitor, or keyboard):
 1. Quick static version: 512x512 transparent PNG, front-facing sitting pose, clean edges.
 2. Full animated spritesheet (Codex Pets V2): 1536x2288 transparent WebP/PNG (8 cols x 11 rows, 192x208 per cell):
-   - Row 0: Idle & blink; Row 1/2: Walk right/left; Row 3: Paw tap; Row 4: Happy hop;
-   - Row 5: Sleep; Row 6: Seated typing taps; Row 7: Curious tilt; Row 8: Duel stance;
+   - Row 0: Idle & blink; Row 1/2: Walk right/left; Row 3: Paw wave (left click); Row 4: Lifted/hop (window drag);
+   - Row 5: Sleep; Row 6: Seated typing taps; Row 7: Curious/grooming (right click); Row 8: Alert pose (middle click);
    - Row 9-10: 16 clockwise cursor-tracking directions.
-Import with: /Applications/OpenClack.app/Contents/MacOS/OpenClack --import-cat "/path/to/image-or-folder"
+Import via Settings → Local File…, or CLI:
+- macOS: /Applications/OpenClack.app/Contents/MacOS/OpenClack --import-cat "/path/to/image-or-folder"
+- Windows: .\OpenClack-Windows-x64.exe --import-cat "C:\path\to\image-or-folder"
 ```
 
 </details>
@@ -144,5 +146,3 @@ Import with: /Applications/OpenClack.app/Contents/MacOS/OpenClack --import-cat "
   - The curated companion presets and online URL importer reference community spritesheets hosted on **[codex-pets.net](https://codex-pets.net/)**. Copyright and licensing for all companion artwork remain with their **respective creators and codex-pets.net**.
   - OpenClack **does not bundle, host, or redistribute** third-party spritesheet files in this repository or in release binaries (`.app` / `.dmg` / `.exe`). Spritesheets are fetched directly from the upstream source on demand into the user's local cache.
   - Preview screenshots and GIFs are shown solely to demonstrate compatibility. If you are a creator and would like your preset reference removed, please open a GitHub Issue and we will remove it promptly.
-- **Bundled Cat Handover Audio (CC0)**:
-  - The built-in cute cat meow clip (`assets/cat-meow.wav`) is edited from **CC0 1.0 Public Domain** audio on Freesound (Sound #813113). Mechanical keyboard and mouse click sounds are synthesized locally in Rust.

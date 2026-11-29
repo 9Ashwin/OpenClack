@@ -18,7 +18,7 @@ use crate::{
 };
 use pet_window::PetWindow;
 use render::WinRenderer;
-use settings::SettingsWindow;
+use settings::{SettingsAction, SettingsWindow};
 use std::{
     cell::RefCell,
     collections::HashSet,
@@ -42,12 +42,12 @@ use windows::{
             HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2},
             Input::KeyboardAndMouse::{ReleaseCapture, SetCapture},
             WindowsAndMessaging::{
-                DefWindowProcW, DispatchMessageW, FindWindowW, GetCursorPos, GetDlgCtrlID,
-                GetMessageW, IsDialogMessageW, KillTimer, PostMessageW, PostQuitMessage, SetTimer,
-                TranslateMessage, CBN_SELCHANGE, MSG, WM_CLOSE, WM_COMMAND, WM_CTLCOLORBTN,
-                WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_HSCROLL,
+                DefWindowProcW, DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW,
+                IsDialogMessageW, KillTimer, PostMessageW, PostQuitMessage, SetTimer,
+                TranslateMessage, CBN_SELCHANGE, MSG, WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT,
+                WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND,
                 WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT,
-                WM_RBUTTONUP, WM_TIMER,
+                WM_PRINTCLIENT, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER,
             },
         },
     },
@@ -87,8 +87,25 @@ struct AppState {
     needs_present: bool,
 }
 
+struct PreviewSettingsCtx {
+    win: SettingsWindow,
+    settings: Settings,
+    catalog: Catalog,
+}
+
 thread_local! {
     static STATE: RefCell<Option<AppState>> = const { RefCell::new(None) };
+    static PREVIEW_CTX: RefCell<Option<PreviewSettingsCtx>> = const { RefCell::new(None) };
+}
+
+fn with_preview<R>(f: impl FnOnce(&mut PreviewSettingsCtx) -> R) -> Option<R> {
+    PREVIEW_CTX.with(|cell| {
+        if let Ok(mut guard) = cell.try_borrow_mut() {
+            guard.as_mut().map(f)
+        } else {
+            None
+        }
+    })
 }
 
 fn with_state<R>(f: impl FnOnce(&mut AppState) -> R) -> Option<R> {
@@ -106,8 +123,8 @@ impl AppState {
         let _ = self.settings.save_to(&settings_path());
     }
 
-    unsafe fn set_custom_status(&self, msg: &str) {
-        if let Some(w) = &self.settings_window {
+    unsafe fn set_custom_status(&mut self, msg: &str) {
+        if let Some(w) = self.settings_window.as_mut() {
             w.set_custom_status(msg);
         }
     }
@@ -153,7 +170,7 @@ impl AppState {
             self.settings.breed = target_id.clone();
             self.save_settings();
             if let Some(w) = &self.settings_window {
-                w.sync_dynamic_state(&self.settings, &self.catalog, self.listener.is_some());
+                w.sync_dynamic_state(&self.settings, &self.catalog);
             }
             self.spawn_codex_download(&target_id, true);
             self.needs_present = true;
@@ -175,7 +192,7 @@ impl AppState {
         self.anim.request_breed_change(breed_id, animate);
         self.save_settings();
         if let Some(w) = &self.settings_window {
-            w.sync_dynamic_state(&self.settings, &self.catalog, self.listener.is_some());
+            w.sync_dynamic_state(&self.settings, &self.catalog);
         }
         self.needs_present = true;
     }
@@ -185,19 +202,16 @@ impl AppState {
         self.audio.reload(&self.catalog);
         self.renderer.clear_sprites();
         if let Some(w) = &self.settings_window {
-            w.sync_dynamic_state(&self.settings, &self.catalog, self.listener.is_some());
+            w.sync_dynamic_state(&self.settings, &self.catalog);
         }
         self.needs_present = true;
     }
 
     unsafe fn open_settings(&mut self, tab: Option<usize>) {
         if self.settings_window.is_none() {
-            if let Ok(win) = SettingsWindow::new(
-                Some(settings_wnd_proc),
-                &self.settings,
-                &self.catalog,
-                self.listener.is_some(),
-            ) {
+            if let Ok(win) =
+                SettingsWindow::new(Some(settings_wnd_proc), &self.settings, &self.catalog)
+            {
                 self.settings_window = Some(win);
             }
         }
@@ -205,7 +219,7 @@ impl AppState {
             if let Some(t) = tab {
                 win.select_tab(t);
             }
-            win.sync_dynamic_state(&self.settings, &self.catalog, self.listener.is_some());
+            win.sync_dynamic_state(&self.settings, &self.catalog);
             win.show();
         }
     }
@@ -403,7 +417,7 @@ impl AppState {
                     .apply_window_flags(&self.settings, self.hidden_by_fullscreen);
                 self.needs_present = true;
                 if let Some(w) = &self.settings_window {
-                    w.sync_dynamic_state(&self.settings, &self.catalog, self.listener.is_some());
+                    w.sync_dynamic_state(&self.settings, &self.catalog);
                 }
             }
             tray::CMD_OPEN_SETTINGS => {
@@ -414,7 +428,7 @@ impl AppState {
                 self.save_settings();
                 self.needs_present = true;
                 if let Some(w) = &self.settings_window {
-                    w.sync_dynamic_state(&self.settings, &self.catalog, self.listener.is_some());
+                    w.sync_dynamic_state(&self.settings, &self.catalog);
                 }
             }
             tray::CMD_TOGGLE_PRIVACY => {
@@ -422,7 +436,7 @@ impl AppState {
                 self.save_settings();
                 self.needs_present = true;
                 if let Some(w) = &self.settings_window {
-                    w.sync_dynamic_state(&self.settings, &self.catalog, self.listener.is_some());
+                    w.sync_dynamic_state(&self.settings, &self.catalog);
                 }
             }
             tray::CMD_TOGGLE_CLICK_THROUGH => {
@@ -431,7 +445,7 @@ impl AppState {
                 self.pet
                     .apply_window_flags(&self.settings, self.hidden_by_fullscreen);
                 if let Some(w) = &self.settings_window {
-                    w.sync_dynamic_state(&self.settings, &self.catalog, self.listener.is_some());
+                    w.sync_dynamic_state(&self.settings, &self.catalog);
                 }
             }
             tray::CMD_RECENTER => {
@@ -537,6 +551,235 @@ unsafe extern "system" fn pet_wnd_proc(
     }
 }
 
+unsafe fn dispatch_settings_action(hwnd: HWND, action: SettingsAction) {
+    // Handle modal pickers outside mutable state borrow
+    match action {
+        SettingsAction::ImportLocalFile => {
+            if let Some(path) = settings::pick_file(
+                hwnd,
+                "选择 Codex Pets ZIP、PNG/WebP 或 pet.json",
+                &[
+                    (
+                        "Pet Assets (*.zip;*.webp;*.png;*.jpg;*.json)",
+                        "*.zip;*.webp;*.png;*.jpg;*.jpeg;*.json",
+                    ),
+                    ("All Files (*.*)", "*.*"),
+                ],
+            ) {
+                let res = model::import_cat_from_path(&app_support_dir(), &path);
+                with_state(|s| match res {
+                    Ok(theme) => {
+                        s.reload_catalog();
+                        s.select_breed(&theme.id);
+                        s.set_custom_status(&format!("已导入：{}", theme.name));
+                    }
+                    Err(err) => s.set_custom_status(&err),
+                });
+            }
+            return;
+        }
+        SettingsAction::AddTargetApp => {
+            if let Some(path) = settings::pick_file(
+                hwnd,
+                "选择全屏时需要自动隐藏桌宠的程序 (.exe)",
+                &[("Applications (*.exe)", "*.exe")],
+            ) {
+                let exe_name = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("app.exe")
+                    .to_string();
+                let display = path
+                    .file_stem()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or(&exe_name)
+                    .to_string();
+                with_state(|s| {
+                    if !s
+                        .settings
+                        .fullscreen_targets
+                        .iter()
+                        .any(|t| t.bundle_id.eq_ignore_ascii_case(&exe_name))
+                    {
+                        s.settings.fullscreen_targets.push(TargetApp {
+                            bundle_id: exe_name,
+                            name: display,
+                            path: path.to_string_lossy().into_owned(),
+                        });
+                        s.save_settings();
+                        if let Some(w) = &s.settings_window {
+                            w.request_repaint();
+                        }
+                    }
+                });
+            }
+            return;
+        }
+        _ => {}
+    }
+
+    let mut rebuild_for_lang: Option<usize> = None;
+    with_state(|s| {
+        match action {
+            SettingsAction::SelectTab(tab) => {
+                if let Some(w) = s.settings_window.as_mut() {
+                    w.select_tab(tab);
+                }
+                return;
+            }
+            SettingsAction::SelectPreset(idx) => {
+                let presets = CatTheme::predefined_cats();
+                if let Some(cat) = presets.get(idx) {
+                    s.select_breed(&cat.id);
+                }
+            }
+            SettingsAction::ImportUrl => {
+                let raw = s
+                    .settings_window
+                    .as_ref()
+                    .map(|w| {
+                        let t = w.read_url_text();
+                        w.clear_url_text();
+                        t
+                    })
+                    .unwrap_or_default();
+                s.spawn_codex_download(&raw, true);
+            }
+            SettingsAction::OpenCodexSite => platform::open_url("https://codex-pets.net/"),
+            SettingsAction::OpenCustomDir => platform::open_path(&app_support_dir()),
+            SettingsAction::SetScale(sc) => {
+                s.settings.scale = sc.clamp(model::MIN_SCALE, model::MAX_SCALE);
+                s.pet.apply_scale(s.settings.scale);
+                s.save_settings();
+                s.needs_present = true;
+            }
+            SettingsAction::TogglePerspective => {
+                s.settings.cat_perspective = !s.settings.cat_perspective;
+                s.save_settings();
+                s.needs_present = true;
+            }
+            SettingsAction::ToggleHandover => {
+                s.settings.handover_animation = !s.settings.handover_animation;
+                s.save_settings();
+            }
+            SettingsAction::ToggleDuelVoice => {
+                s.settings.duel_voice = !s.settings.duel_voice;
+                s.save_settings();
+            }
+            SettingsAction::PreviewDuel => s.audio.preview_duel(&s.settings.duel_tone),
+            SettingsAction::ToggleReducedMotion => {
+                s.settings.reduced_motion = !s.settings.reduced_motion;
+                s.save_settings();
+            }
+            SettingsAction::TogglePaused => {
+                s.settings.paused = !s.settings.paused;
+                s.save_settings();
+                s.needs_present = true;
+            }
+            SettingsAction::ToggleKeyBubbles => {
+                s.settings.show_key_bubbles = !s.settings.show_key_bubbles;
+                s.save_settings();
+            }
+            SettingsAction::ToggleKeyLabels => {
+                s.settings.show_key_labels = !s.settings.show_key_labels;
+                s.save_settings();
+                s.needs_present = true;
+            }
+            SettingsAction::ToggleKbSound => {
+                s.settings.keyboard_sound = !s.settings.keyboard_sound;
+                s.save_settings();
+            }
+            SettingsAction::PreviewKb => {
+                s.audio
+                    .play_keyboard(&s.settings.keyboard_tone, s.settings.keyboard_volume);
+            }
+            SettingsAction::SetKbVolume(v) => {
+                s.settings.keyboard_volume = v.min(100);
+                s.save_settings();
+            }
+            SettingsAction::ToggleMouseSound => {
+                s.settings.mouse_sound = !s.settings.mouse_sound;
+                s.save_settings();
+            }
+            SettingsAction::PreviewMouse => {
+                s.audio
+                    .play_mouse(&s.settings.mouse_tone, s.settings.mouse_volume);
+            }
+            SettingsAction::SetMouseVolume(v) => {
+                s.settings.mouse_volume = v.min(100);
+                s.save_settings();
+            }
+            SettingsAction::ToggleShowPet => {
+                s.settings.show_pet = !s.settings.show_pet;
+                s.save_settings();
+                s.pet
+                    .apply_window_flags(&s.settings, s.hidden_by_fullscreen);
+                s.needs_present = true;
+            }
+            SettingsAction::ToggleAlwaysOnTop => {
+                s.settings.always_on_top = !s.settings.always_on_top;
+                s.save_settings();
+                s.pet
+                    .apply_window_flags(&s.settings, s.hidden_by_fullscreen);
+            }
+            SettingsAction::TogglePrivacy => {
+                s.settings.privacy_mode = !s.settings.privacy_mode;
+                s.save_settings();
+                s.needs_present = true;
+            }
+            SettingsAction::ToggleClickThrough => {
+                s.settings.click_through = !s.settings.click_through;
+                s.save_settings();
+                s.pet
+                    .apply_window_flags(&s.settings, s.hidden_by_fullscreen);
+            }
+            SettingsAction::RecenterPet => {
+                s.pet.recenter(&mut s.settings);
+                s.save_settings();
+                s.needs_present = true;
+            }
+            SettingsAction::ToggleHideFullscreen => {
+                s.settings.hide_in_fullscreen = !s.settings.hide_in_fullscreen;
+                s.save_settings();
+            }
+            SettingsAction::ClearTargetApps => {
+                s.settings.fullscreen_targets.clear();
+                s.save_settings();
+            }
+            SettingsAction::ToggleLaunchAtLogin => {
+                let on = !s.settings.launch_at_login;
+                if platform::set_launch_at_login(on).is_ok() {
+                    s.settings.launch_at_login = on;
+                    s.save_settings();
+                }
+            }
+            SettingsAction::SetLanguage(lang) => {
+                if s.settings.language != lang {
+                    s.settings.language = lang;
+                    s.save_settings();
+                    rebuild_for_lang = s.settings_window.as_ref().map(|w| w.active_tab);
+                }
+            }
+            SettingsAction::CopyDiagnostics => s.copy_diagnostics(),
+            SettingsAction::OpenRepo => platform::open_url(REPO_URL),
+            SettingsAction::QuitApp => PostQuitMessage(0),
+            SettingsAction::ImportLocalFile | SettingsAction::AddTargetApp => {}
+        }
+        if let Some(w) = &s.settings_window {
+            w.request_repaint();
+        }
+    });
+
+    if let Some(tab) = rebuild_for_lang {
+        with_state(|s| {
+            if let Some(mut old) = s.settings_window.take() {
+                old.destroy();
+            }
+            s.open_settings(Some(tab));
+        });
+    }
+}
+
 unsafe extern "system" fn settings_wnd_proc(
     hwnd: HWND,
     msg: u32,
@@ -552,27 +795,46 @@ unsafe extern "system" fn settings_wnd_proc(
             });
             LRESULT(0)
         }
-        WM_ERASEBKGND => {
+        WM_ERASEBKGND => LRESULT(1),
+        WM_PRINTCLIENT => {
             let hdc = HDC(wparam.0 as *mut core::ffi::c_void);
-            with_state(|s| {
-                if let Some(w) = &s.settings_window {
-                    w.paint_background(hdc);
+            let painted = with_state(|s| {
+                if let Some(w) = s.settings_window.as_mut() {
+                    w.paint(hdc, &s.settings, &s.catalog, s.listener.is_some());
+                    true
+                } else {
+                    false
                 }
-            });
-            LRESULT(1)
+            })
+            .unwrap_or(false);
+            if !painted {
+                with_preview(|p| {
+                    p.win.paint(hdc, &p.settings, &p.catalog, true);
+                });
+            }
+            LRESULT(0)
         }
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
             let hdc = BeginPaint(hwnd, &mut ps);
-            with_state(|s| {
-                if let Some(w) = &s.settings_window {
-                    w.paint_background(hdc);
+            let painted = with_state(|s| {
+                if let Some(w) = s.settings_window.as_mut() {
+                    w.paint(hdc, &s.settings, &s.catalog, s.listener.is_some());
+                    true
+                } else {
+                    false
                 }
-            });
+            })
+            .unwrap_or(false);
+            if !painted {
+                with_preview(|p| {
+                    p.win.paint(hdc, &p.settings, &p.catalog, true);
+                });
+            }
             let _ = EndPaint(hwnd, &ps);
             LRESULT(0)
         }
-        WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => {
+        WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => {
             let hdc = HDC(wparam.0 as *mut core::ffi::c_void);
             with_state(|s| {
                 s.settings_window
@@ -580,328 +842,142 @@ unsafe extern "system" fn settings_wnd_proc(
                     .map(|w| w.handle_ctlcolor(hdc))
                     .unwrap_or(LRESULT(0))
             })
+            .or_else(|| with_preview(|p| p.win.handle_ctlcolor(hdc)))
             .unwrap_or(LRESULT(0))
         }
-        WM_HSCROLL => {
-            let ctrl = HWND(lparam.0 as *mut core::ffi::c_void);
-            let id = GetDlgCtrlID(ctrl) as u16;
-            let pos = SettingsWindow::slider_pos(ctrl);
-            with_state(|s| match id {
-                settings::CTRL_SCALE => {
-                    s.settings.scale =
-                        (pos as f64 / 100.0).clamp(model::MIN_SCALE, model::MAX_SCALE);
-                    s.pet.apply_scale(s.settings.scale);
-                    s.save_settings();
-                    s.needs_present = true;
-                    if let Some(w) = &s.settings_window {
-                        w.sync_dynamic_state(&s.settings, &s.catalog, s.listener.is_some());
-                    }
+        WM_MOUSEMOVE => {
+            let x = (lparam.0 & 0xFFFF) as i16 as i32;
+            let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
+            let action = with_state(|s| {
+                s.settings_window
+                    .as_mut()
+                    .and_then(|w| w.on_mouse_move(x, y))
+            })
+            .flatten();
+            if let Some(act) = action {
+                dispatch_settings_action(hwnd, act);
+            }
+            LRESULT(0)
+        }
+        WM_LBUTTONDOWN => {
+            let x = (lparam.0 & 0xFFFF) as i16 as i32;
+            let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
+            let action = with_state(|s| {
+                s.settings_window
+                    .as_mut()
+                    .and_then(|w| w.on_mouse_down(x, y))
+            })
+            .flatten();
+            if let Some(act) = action {
+                dispatch_settings_action(hwnd, act);
+            }
+            LRESULT(0)
+        }
+        WM_LBUTTONUP => {
+            with_state(|s| {
+                if let Some(w) = s.settings_window.as_mut() {
+                    w.on_mouse_up();
                 }
-                settings::CTRL_KB_VOLUME => {
-                    s.settings.keyboard_volume = pos.clamp(0, 100) as u8;
-                    s.save_settings();
-                    if let Some(w) = &s.settings_window {
-                        w.sync_dynamic_state(&s.settings, &s.catalog, s.listener.is_some());
-                    }
-                }
-                settings::CTRL_MOUSE_VOLUME => {
-                    s.settings.mouse_volume = pos.clamp(0, 100) as u8;
-                    s.save_settings();
-                    if let Some(w) = &s.settings_window {
-                        w.sync_dynamic_state(&s.settings, &s.catalog, s.listener.is_some());
-                    }
-                }
-                _ => {}
             });
             LRESULT(0)
+        }
+        WM_SETCURSOR => {
+            let hit = (lparam.0 & 0xFFFF) as u32;
+            if hit == 1 {
+                let handled = with_state(|s| {
+                    s.settings_window
+                        .as_ref()
+                        .is_some_and(|w| w.update_cursor())
+                })
+                .unwrap_or(false);
+                if handled {
+                    return LRESULT(1);
+                }
+            }
+            DefWindowProcW(hwnd, msg, wparam, lparam)
         }
         WM_COMMAND => {
             let id = (wparam.0 & 0xFFFF) as u16;
             let notif = ((wparam.0 >> 16) & 0xFFFF) as u32;
             let ctrl = HWND(lparam.0 as *mut core::ffi::c_void);
-
-            if (settings::CTRL_TAB_BASE..settings::CTRL_TAB_BASE + settings::TAB_COUNT as u16)
-                .contains(&id)
-            {
-                let tab = (id - settings::CTRL_TAB_BASE) as usize;
+            if notif == CBN_SELCHANGE {
                 with_state(|s| {
-                    if let Some(w) = s.settings_window.as_mut() {
-                        w.select_tab(tab);
-                    }
-                });
-                return LRESULT(0);
-            }
-
-            // Handle modal file pickers outside mutable borrow
-            if id == settings::CTRL_IMPORT_FILE {
-                if let Some(path) = settings::pick_file(
-                    hwnd,
-                    "选择 Codex Pets ZIP、PNG/WebP 或 pet.json",
-                    &[
-                        (
-                            "Pet Assets (*.zip;*.webp;*.png;*.jpg;*.json)",
-                            "*.zip;*.webp;*.png;*.jpg;*.jpeg;*.json",
-                        ),
-                        ("All Files (*.*)", "*.*"),
-                    ],
-                ) {
-                    let res = model::import_cat_from_path(&app_support_dir(), &path);
-                    with_state(|s| match res {
-                        Ok(theme) => {
-                            s.reload_catalog();
-                            s.select_breed(&theme.id);
-                            s.set_custom_status(&format!("已导入并切换：{}", theme.name));
-                        }
-                        Err(err) => s.set_custom_status(&err),
-                    });
-                }
-                return LRESULT(0);
-            }
-            if id == settings::CTRL_ADD_TARGET_APP {
-                if let Some(path) = settings::pick_file(
-                    hwnd,
-                    "选择全屏时需要自动隐藏桌宠的程序 (.exe)",
-                    &[("Applications (*.exe)", "*.exe")],
-                ) {
-                    let exe_name = path
-                        .file_name()
-                        .and_then(|n| n.to_str())
-                        .unwrap_or("app.exe")
-                        .to_string();
-                    let display = path
-                        .file_stem()
-                        .and_then(|n| n.to_str())
-                        .unwrap_or(&exe_name)
-                        .to_string();
-                    with_state(|s| {
-                        if !s
-                            .settings
-                            .fullscreen_targets
-                            .iter()
-                            .any(|t| t.bundle_id.eq_ignore_ascii_case(&exe_name))
-                        {
-                            s.settings.fullscreen_targets.push(TargetApp {
-                                bundle_id: exe_name,
-                                name: display,
-                                path: path.to_string_lossy().into_owned(),
-                            });
-                            s.save_settings();
-                            if let Some(w) = &s.settings_window {
-                                w.sync_dynamic_state(&s.settings, &s.catalog, s.listener.is_some());
+                    match id {
+                        settings::CTRL_BREED => {
+                            if let Some(idx) = SettingsWindow::combo_index(ctrl) {
+                                if let Some(cat) = s.catalog.cats.get(idx).cloned() {
+                                    s.select_breed(&cat.id);
+                                }
                             }
                         }
-                    });
-                }
-                return LRESULT(0);
-            }
-
-            let mut rebuild_for_lang: Option<usize> = None;
-            with_state(|s| match id {
-                settings::CTRL_BREED if notif == CBN_SELCHANGE => {
-                    if let Some(idx) = SettingsWindow::combo_index(ctrl) {
-                        if let Some(cat) = s.catalog.cats.get(idx).cloned() {
-                            s.select_breed(&cat.id);
+                        settings::CTRL_DUEL_TONE => {
+                            if let Some(idx) = SettingsWindow::combo_index(ctrl) {
+                                if let Some(opt) = s.catalog.duel_tones.get(idx) {
+                                    s.settings.duel_tone = opt.id.clone();
+                                    s.save_settings();
+                                    s.audio.preview_duel(&s.settings.duel_tone);
+                                }
+                            }
                         }
+                        settings::CTRL_AUTO_ROTATE => {
+                            if let Some(idx) = SettingsWindow::combo_index(ctrl) {
+                                s.settings.auto_rotate_minutes = match idx {
+                                    1 => 15,
+                                    2 => 30,
+                                    3 => 60,
+                                    _ => 0,
+                                };
+                                s.last_rotate = Instant::now();
+                                s.save_settings();
+                            }
+                        }
+                        settings::CTRL_KB_STYLE => {
+                            if let Some(idx) = SettingsWindow::combo_index(ctrl) {
+                                if let Some(&st) = KeyboardStyle::ALL.get(idx) {
+                                    s.settings.keyboard_style = st;
+                                    s.save_settings();
+                                    s.needs_present = true;
+                                }
+                            }
+                        }
+                        settings::CTRL_KB_THEME => {
+                            if let Some(idx) = SettingsWindow::combo_index(ctrl) {
+                                if let Some(&th) = KeyboardTheme::ALL.get(idx) {
+                                    s.settings.keyboard_theme = th;
+                                    s.save_settings();
+                                    s.needs_present = true;
+                                }
+                            }
+                        }
+                        settings::CTRL_KB_TONE => {
+                            if let Some(idx) = SettingsWindow::combo_index(ctrl) {
+                                if let Some(opt) = s.catalog.keyboard_tones.get(idx) {
+                                    s.settings.keyboard_tone = opt.id.clone();
+                                    s.save_settings();
+                                    s.audio.play_keyboard(
+                                        &s.settings.keyboard_tone,
+                                        s.settings.keyboard_volume,
+                                    );
+                                }
+                            }
+                        }
+                        settings::CTRL_MOUSE_TONE => {
+                            if let Some(idx) = SettingsWindow::combo_index(ctrl) {
+                                if let Some(opt) = s.catalog.mouse_tones.get(idx) {
+                                    s.settings.mouse_tone = opt.id.clone();
+                                    s.save_settings();
+                                    s.audio.play_mouse(
+                                        &s.settings.mouse_tone,
+                                        s.settings.mouse_volume,
+                                    );
+                                }
+                            }
+                        }
+                        _ => {}
                     }
-                }
-                t if (settings::CTRL_PRESET_BASE..settings::CTRL_PRESET_BASE + 8).contains(&t) => {
-                    let idx = (t - settings::CTRL_PRESET_BASE) as usize;
-                    let presets = CatTheme::predefined_cats();
-                    if let Some(cat) = presets.get(idx) {
-                        s.select_breed(&cat.id);
-                    }
-                }
-                settings::CTRL_IMPORT_URL => {
                     if let Some(w) = &s.settings_window {
-                        let raw = w.read_url_text();
-                        w.clear_url_text();
-                        s.spawn_codex_download(&raw, true);
+                        w.request_repaint();
                     }
-                }
-                settings::CTRL_OPEN_CODEX_SITE => platform::open_url("https://codex-pets.net/"),
-                settings::CTRL_OPEN_CUSTOM_DIR => platform::open_path(&app_support_dir()),
-                settings::CTRL_PERSPECTIVE => {
-                    s.settings.cat_perspective = SettingsWindow::checkbox_checked(ctrl);
-                    s.save_settings();
-                    s.needs_present = true;
-                }
-                settings::CTRL_HANDOVER => {
-                    s.settings.handover_animation = SettingsWindow::checkbox_checked(ctrl);
-                    s.save_settings();
-                }
-                settings::CTRL_DUEL_VOICE => {
-                    s.settings.duel_voice = SettingsWindow::checkbox_checked(ctrl);
-                    s.save_settings();
-                }
-                settings::CTRL_DUEL_TONE if notif == CBN_SELCHANGE => {
-                    if let Some(idx) = SettingsWindow::combo_index(ctrl) {
-                        if let Some(opt) = s.catalog.duel_tones.get(idx) {
-                            s.settings.duel_tone = opt.id.clone();
-                            s.save_settings();
-                            s.audio.preview_duel(&s.settings.duel_tone);
-                        }
-                    }
-                }
-                settings::CTRL_DUEL_PREVIEW => s.audio.preview_duel(&s.settings.duel_tone),
-                settings::CTRL_AUTO_ROTATE if notif == CBN_SELCHANGE => {
-                    if let Some(idx) = SettingsWindow::combo_index(ctrl) {
-                        s.settings.auto_rotate_minutes = match idx {
-                            1 => 15,
-                            2 => 30,
-                            3 => 60,
-                            _ => 0,
-                        };
-                        s.last_rotate = Instant::now();
-                        s.save_settings();
-                    }
-                }
-                settings::CTRL_REDUCED_MOTION => {
-                    s.settings.reduced_motion = SettingsWindow::checkbox_checked(ctrl);
-                    s.save_settings();
-                }
-                settings::CTRL_PAUSED => {
-                    s.settings.paused = SettingsWindow::checkbox_checked(ctrl);
-                    s.save_settings();
-                    s.needs_present = true;
-                    if let Some(w) = &s.settings_window {
-                        w.sync_dynamic_state(&s.settings, &s.catalog, s.listener.is_some());
-                    }
-                }
-                settings::CTRL_KB_STYLE if notif == CBN_SELCHANGE => {
-                    if let Some(idx) = SettingsWindow::combo_index(ctrl) {
-                        if let Some(&st) = KeyboardStyle::ALL.get(idx) {
-                            s.settings.keyboard_style = st;
-                            s.save_settings();
-                            s.needs_present = true;
-                        }
-                    }
-                }
-                settings::CTRL_KB_THEME if notif == CBN_SELCHANGE => {
-                    if let Some(idx) = SettingsWindow::combo_index(ctrl) {
-                        if let Some(&th) = KeyboardTheme::ALL.get(idx) {
-                            s.settings.keyboard_theme = th;
-                            s.save_settings();
-                            s.needs_present = true;
-                        }
-                    }
-                }
-                settings::CTRL_KEY_LABELS => {
-                    s.settings.show_key_labels = SettingsWindow::checkbox_checked(ctrl);
-                    s.save_settings();
-                    s.needs_present = true;
-                }
-                settings::CTRL_KEY_BUBBLES => {
-                    s.settings.show_key_bubbles = SettingsWindow::checkbox_checked(ctrl);
-                    s.save_settings();
-                }
-                settings::CTRL_KB_SOUND => {
-                    s.settings.keyboard_sound = SettingsWindow::checkbox_checked(ctrl);
-                    s.save_settings();
-                }
-                settings::CTRL_KB_TONE if notif == CBN_SELCHANGE => {
-                    if let Some(idx) = SettingsWindow::combo_index(ctrl) {
-                        if let Some(opt) = s.catalog.keyboard_tones.get(idx) {
-                            s.settings.keyboard_tone = opt.id.clone();
-                            s.save_settings();
-                            s.audio.play_keyboard(
-                                &s.settings.keyboard_tone,
-                                s.settings.keyboard_volume,
-                            );
-                        }
-                    }
-                }
-                settings::CTRL_KB_PREVIEW => {
-                    s.audio
-                        .play_keyboard(&s.settings.keyboard_tone, s.settings.keyboard_volume);
-                }
-                settings::CTRL_MOUSE_SOUND => {
-                    s.settings.mouse_sound = SettingsWindow::checkbox_checked(ctrl);
-                    s.save_settings();
-                }
-                settings::CTRL_MOUSE_TONE if notif == CBN_SELCHANGE => {
-                    if let Some(idx) = SettingsWindow::combo_index(ctrl) {
-                        if let Some(opt) = s.catalog.mouse_tones.get(idx) {
-                            s.settings.mouse_tone = opt.id.clone();
-                            s.save_settings();
-                            s.audio
-                                .play_mouse(&s.settings.mouse_tone, s.settings.mouse_volume);
-                        }
-                    }
-                }
-                settings::CTRL_MOUSE_PREVIEW => {
-                    s.audio
-                        .play_mouse(&s.settings.mouse_tone, s.settings.mouse_volume);
-                }
-                settings::CTRL_SHOW_PET => {
-                    s.settings.show_pet = SettingsWindow::checkbox_checked(ctrl);
-                    s.save_settings();
-                    s.pet
-                        .apply_window_flags(&s.settings, s.hidden_by_fullscreen);
-                    s.needs_present = true;
-                }
-                settings::CTRL_ALWAYS_ON_TOP => {
-                    s.settings.always_on_top = SettingsWindow::checkbox_checked(ctrl);
-                    s.save_settings();
-                    s.pet
-                        .apply_window_flags(&s.settings, s.hidden_by_fullscreen);
-                }
-                settings::CTRL_CLICK_THROUGH => {
-                    s.settings.click_through = SettingsWindow::checkbox_checked(ctrl);
-                    s.save_settings();
-                    s.pet
-                        .apply_window_flags(&s.settings, s.hidden_by_fullscreen);
-                }
-                settings::CTRL_HIDE_FULLSCREEN => {
-                    s.settings.hide_in_fullscreen = SettingsWindow::checkbox_checked(ctrl);
-                    s.save_settings();
-                }
-                settings::CTRL_CLEAR_TARGET_APPS => {
-                    s.settings.fullscreen_targets.clear();
-                    s.save_settings();
-                    if let Some(w) = &s.settings_window {
-                        w.sync_dynamic_state(&s.settings, &s.catalog, s.listener.is_some());
-                    }
-                }
-                settings::CTRL_RECENTER => {
-                    s.pet.recenter(&mut s.settings);
-                    s.save_settings();
-                    s.needs_present = true;
-                }
-                settings::CTRL_PRIVACY_MODE => {
-                    s.settings.privacy_mode = SettingsWindow::checkbox_checked(ctrl);
-                    s.save_settings();
-                    s.needs_present = true;
-                }
-                settings::CTRL_LAUNCH_LOGIN => {
-                    let on = SettingsWindow::checkbox_checked(ctrl);
-                    if platform::set_launch_at_login(on).is_ok() {
-                        s.settings.launch_at_login = on;
-                        s.save_settings();
-                    }
-                }
-                settings::CTRL_LANGUAGE if notif == CBN_SELCHANGE => {
-                    if let Some(idx) = SettingsWindow::combo_index(ctrl) {
-                        s.settings.language = match idx {
-                            1 => "zh".into(),
-                            2 => "en".into(),
-                            _ => "auto".into(),
-                        };
-                        s.save_settings();
-                        rebuild_for_lang = s.settings_window.as_ref().map(|w| w.active_tab);
-                    }
-                }
-                settings::CTRL_COPY_DIAG => s.copy_diagnostics(),
-                settings::CTRL_OPEN_REPO => platform::open_url(REPO_URL),
-                settings::CTRL_QUIT_APP => PostQuitMessage(0),
-                _ => {}
-            });
-
-            if let Some(tab) = rebuild_for_lang {
-                with_state(|s| {
-                    if let Some(mut old) = s.settings_window.take() {
-                        old.destroy();
-                    }
-                    s.open_settings(Some(tab));
                 });
             }
             LRESULT(0)
@@ -909,7 +985,6 @@ unsafe extern "system" fn settings_wnd_proc(
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
     }
 }
-
 pub fn run_app(open_settings_on_start: bool) {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -1100,44 +1175,49 @@ pub fn render_preview_suite(dir: &std::path::Path) -> Result<(), String> {
         .render_to_surface(960, 720, &a1, &persp_settings, &catalog)?
         .save_png(&dir.join("win-04-cat-perspective.png"), bg)?;
 
-    // 5. Real Win32 Settings window screenshots (Tab 0 & Tab 1)
+    // 5. Real Direct2D Fluent Windows Settings window screenshots (Tab 0 & Tab 1)
     unsafe {
-        if let Ok(mut sw) = SettingsWindow::new(Some(settings_wnd_proc), &settings, &catalog, true)
-        {
-            sw.show();
-            let mut msg = MSG::default();
-            for _ in 0..20 {
-                if windows::Win32::UI::WindowsAndMessaging::PeekMessageW(
-                    &mut msg,
-                    None,
-                    0,
-                    0,
-                    windows::Win32::UI::WindowsAndMessaging::PM_REMOVE,
-                )
-                .as_bool()
-                {
-                    let _ = TranslateMessage(&msg);
-                    DispatchMessageW(&msg);
+        if let Ok(sw) = SettingsWindow::new(Some(settings_wnd_proc), &settings, &catalog) {
+            PREVIEW_CTX.with(|cell| {
+                *cell.borrow_mut() = Some(PreviewSettingsCtx {
+                    win: sw,
+                    settings: settings.clone(),
+                    catalog: catalog.clone(),
+                });
+            });
+            let pump = || {
+                let mut msg = MSG::default();
+                for _ in 0..30 {
+                    if windows::Win32::UI::WindowsAndMessaging::PeekMessageW(
+                        &mut msg,
+                        None,
+                        0,
+                        0,
+                        windows::Win32::UI::WindowsAndMessaging::PM_REMOVE,
+                    )
+                    .as_bool()
+                    {
+                        let _ = TranslateMessage(&msg);
+                        DispatchMessageW(&msg);
+                    }
                 }
-            }
-            let _ = sw.capture_png(&dir.join("win-05-settings-companion.png"));
-            sw.select_tab(1);
-            for _ in 0..10 {
-                if windows::Win32::UI::WindowsAndMessaging::PeekMessageW(
-                    &mut msg,
-                    None,
-                    0,
-                    0,
-                    windows::Win32::UI::WindowsAndMessaging::PM_REMOVE,
-                )
-                .as_bool()
-                {
-                    let _ = TranslateMessage(&msg);
-                    DispatchMessageW(&msg);
-                }
-            }
-            let _ = sw.capture_png(&dir.join("win-06-settings-input.png"));
-            sw.destroy();
+            };
+            with_preview(|p| p.win.show());
+            pump();
+            with_preview(|p| {
+                let _ = p
+                    .win
+                    .capture_png(&dir.join("win-05-settings-companion.png"));
+                p.win.select_tab(1);
+            });
+            pump();
+            with_preview(|p| {
+                let _ = p.win.capture_png(&dir.join("win-06-settings-input.png"));
+                p.win.destroy();
+            });
+            PREVIEW_CTX.with(|cell| {
+                *cell.borrow_mut() = None;
+            });
         }
         CoUninitialize();
     }

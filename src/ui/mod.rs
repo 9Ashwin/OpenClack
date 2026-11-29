@@ -1299,9 +1299,9 @@ pub fn render_demo_assets(dir: &std::path::Path) -> Result<(), String> {
         }
     }
 
-    // 2. Render a calm, unhurried 10-second @ 30fps (300 frames) seamless loop of Kesha!
+    // 2. Render a calm, unhurried 11-second @ 30fps (330 frames) seamless loop of Kesha!
     let fps = 30usize;
-    let total_secs = 10usize;
+    let total_secs = 11usize;
     let total_frames = fps * total_secs;
     let sr = 44_100usize;
     let mut audio_mix = vec![0.0_f64; sr * total_secs];
@@ -1336,17 +1336,18 @@ pub fn render_demo_assets(dir: &std::path::Path) -> Result<(), String> {
     };
     let mut anim = AnimationState::new("kesha-gray-tuxedo");
 
-    // Calm, unhurried single-cat loop (Kesha Fluffy Gray Tuxedo):
-    // 0.0-1.2s: Calm seated idle
-    // 1.2-5.2s: Slow, relaxed typing ("C L A C K", ~0.75s per key)
-    // 5.2-8.8s: Gentle cursor glance + unhurried Left Click (pause) + Right Click (pause)
-    // 8.8-10.0s: Calm return to idle (seamless loop!)
+    // Calm, unhurried 11s single-cat loop (Kesha Fluffy Gray Tuxedo):
+    // 0.0-1.0s: Calm seated idle
+    // 1.0-4.4s: Slow, relaxed typing ("C L A C K", ~0.72s per key)
+    // 4.4-7.6s: Gentle cursor head-turn tracking + Left Click + Right Click
+    // 7.6-9.6s: Native Row 4 drag-lift showcase (dragging desktop pet)
+    // 9.6-11.0s: Calm return to idle (seamless loop!)
     let typing_keys: [(usize, u16); 5] = [
-        (36, 8),   // C
-        (58, 37),  // L
-        (80, 0),   // A
-        (102, 8),  // C
-        (124, 40), // K
+        (30, 8),   // C
+        (52, 37),  // L
+        (74, 0),   // A
+        (96, 8),   // C
+        (118, 40), // K
     ];
 
     unsafe {
@@ -1360,21 +1361,29 @@ pub fn render_demo_assets(dir: &std::path::Path) -> Result<(), String> {
                 }
             }
 
-            // Slow, gentle cursor glance + unhurried Left / Right clicks
-            if (168..270).contains(&f) {
-                let p = (f - 168) as f64 / 102.0;
+            // Slow, gentle cursor head-turn glance + unhurried Left / Right clicks
+            if (138..228).contains(&f) {
+                let p = (f - 138) as f64 / 90.0;
                 let angle = p * std::f64::consts::TAU;
                 let mx = 240.0 + angle.cos() * 165.0;
                 let my = 180.0 + angle.sin() * 120.0;
                 anim.on_mouse_move(mx, my, Some((240.0, 180.0)));
             }
-            if f == 192 {
+            if f == 156 {
                 anim.on_mouse_click(crate::animation::MouseButton::Left, false, true);
                 mix_wav(&mut audio_mix, &mouse_wav, t, 0.75);
             }
-            if f == 234 {
+            if f == 198 {
                 anim.on_mouse_click(crate::animation::MouseButton::Right, false, true);
                 mix_wav(&mut audio_mix, &mouse_wav, t, 0.75);
+            }
+
+            // Native Row 4 drag-lift showcase!
+            if f == 232 {
+                anim.set_dragging(true);
+            }
+            if f == 288 {
+                anim.set_dragging(false);
             }
 
             let events = anim.tick(1.0 / fps as f64, false);

@@ -8,15 +8,16 @@ pub const HANDOVER_GREET_SECS: f64 = 0.58;
 pub const HANDOVER_TOTAL_SECS: f64 =
     HANDOVER_RETIRE_SECS + HANDOVER_EMERGE_SECS + HANDOVER_GREET_SECS;
 
-/// Calm, unhurried spritesheet playback rates matching the full native Codex Pets V2 rows.
-/// Every clip finishes its full cycle before transitioning to the next queued action or Idle.
-pub const TYPING_CLIP_FPS: f64 = 2.8;
-pub const TYPING_CYCLE_SECS: f64 = 6.0 / TYPING_CLIP_FPS;
-pub const CLICK_LEFT_CLIP_FPS: f64 = 3.8;
+/// Calm, responsive spritesheet playback rates matching the full native Codex Pets V1/V2 rows.
+/// Typing is grouped into crisp 2-frame paw-tap beats (~0.48s each) so pressing 1 key performs
+/// a single clean tap and stops, while continuous typing flows calmly across all 6 frames at 4.2 fps.
+pub const TYPING_CLIP_FPS: f64 = 4.2;
+pub const TYPING_BEAT_SECS: f64 = 2.0 / TYPING_CLIP_FPS;
+pub const CLICK_LEFT_CLIP_FPS: f64 = 5.5;
 pub const CLICK_LEFT_CYCLE_SECS: f64 = 4.0 / CLICK_LEFT_CLIP_FPS;
-pub const CLICK_RIGHT_CLIP_FPS: f64 = 3.8;
+pub const CLICK_RIGHT_CLIP_FPS: f64 = 6.2;
 pub const CLICK_RIGHT_CYCLE_SECS: f64 = 6.0 / CLICK_RIGHT_CLIP_FPS;
-pub const CLICK_MIDDLE_CLIP_FPS: f64 = 3.8;
+pub const CLICK_MIDDLE_CLIP_FPS: f64 = 6.2;
 pub const CLICK_MIDDLE_CYCLE_SECS: f64 = 6.0 / CLICK_MIDDLE_CLIP_FPS;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -171,6 +172,7 @@ pub struct AnimationState {
     pub sprite_clip: SpriteClipKind,
     pub pending_sprite_clip: Option<SpriteClipKind>,
     pub sprite_clip_time: f64,
+    pub typing_beat: usize,
     pub typing_hold_timer: f64,
     pub typing_step: usize,
     /// Seconds since last keyboard or mouse activity (triggers cozy Row 5 auto-nap after 45s!).
@@ -225,6 +227,7 @@ impl AnimationState {
             sprite_clip: SpriteClipKind::Idle,
             pending_sprite_clip: None,
             sprite_clip_time: 0.0,
+            typing_beat: 0,
             typing_hold_timer: 0.0,
             typing_step: 0,
             idle_seconds: 0.0,
@@ -295,7 +298,7 @@ impl AnimationState {
             self.gaze_target_y = 0.35;
             self.idle_seconds = 0.0;
             self.typing_step = self.typing_step.wrapping_add(1);
-            self.typing_hold_timer = 0.65;
+            self.typing_hold_timer = 0.34;
             if self.sprite_clip == SpriteClipKind::Idle {
                 self.sprite_clip = SpriteClipKind::Typing;
                 self.sprite_clip_time = 0.0;
@@ -335,13 +338,13 @@ impl AnimationState {
         self.gaze_target_y = 0.42;
         self.idle_seconds = 0.0;
         self.typing_step = self.typing_step.wrapping_add(1);
-        self.typing_hold_timer = 0.65;
+        self.typing_hold_timer = 0.34;
         if self.sprite_clip == SpriteClipKind::Idle {
             self.sprite_clip = SpriteClipKind::Typing;
             self.sprite_clip_time = 0.0;
             self.pending_sprite_clip = None;
         } else if self.sprite_clip != SpriteClipKind::Typing {
-            // Let any in-progress click animation finish its full cycle before switching to typing.
+            // Let any in-progress click animation finish its current clip before switching to typing.
             self.pending_sprite_clip = Some(SpriteClipKind::Typing);
         }
 
@@ -494,13 +497,14 @@ impl AnimationState {
         self.typing_hold_timer = (self.typing_hold_timer - dt).max(0.0);
         match self.sprite_clip {
             SpriteClipKind::Typing => {
-                // Always finish the full 4-frame typing cycle (~1.43s at 2.8 fps) before switching or stopping.
-                if self.sprite_clip_time >= TYPING_CYCLE_SECS {
+                // Finish the current crisp 2-frame paw-tap beat (~0.48s) before advancing or stopping.
+                if self.sprite_clip_time >= TYPING_BEAT_SECS {
+                    self.typing_beat = (self.typing_beat + 1) % 3;
                     if let Some(next) = self.pending_sprite_clip.take() {
                         self.sprite_clip = next;
                         self.sprite_clip_time = 0.0;
                     } else if self.typing_hold_timer > 0.0 {
-                        self.sprite_clip_time -= TYPING_CYCLE_SECS;
+                        self.sprite_clip_time -= TYPING_BEAT_SECS;
                     } else {
                         self.sprite_clip = SpriteClipKind::Idle;
                         self.sprite_clip_time = 0.0;
@@ -652,16 +656,16 @@ mod tests {
         anim.on_key_down(0, false, true);
         assert_eq!(anim.sprite_clip, SpriteClipKind::Typing);
 
-        // Mid-cycle click should queue rather than snapping mid-animation
-        for _ in 0..30 {
+        // Mid-beat click should queue rather than snapping mid-tap
+        for _ in 0..10 {
             anim.tick(1.0 / 60.0, false);
         }
         anim.on_mouse_click(MouseButton::Left, false, true);
         assert_eq!(anim.sprite_clip, SpriteClipKind::Typing);
         assert_eq!(anim.pending_sprite_clip, Some(SpriteClipKind::ClickLeft));
 
-        // After the full 6-frame typing cycle finishes (~2.14s total), it transitions smoothly to ClickLeft
-        for _ in 0..105 {
+        // After the short 2-frame tap beat finishes (~0.48s total), it transitions smoothly to ClickLeft
+        for _ in 0..24 {
             anim.tick(1.0 / 60.0, false);
         }
         assert_eq!(anim.sprite_clip, SpriteClipKind::ClickLeft);

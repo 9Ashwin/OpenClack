@@ -1,128 +1,212 @@
-//! Native Windows 10/11 4-tab Settings window with full feature parity to macOS:
-//! 1. Companion & Look (8 realistic cats, codex-pets.net URL/ID import, local import, scale, perspective, handover)
-//! 2. Input & Sound (sync status, keyboard style/theme, labels/bubbles, switch & mouse acoustics + volume)
-//! 3. Window & Privacy (floating/click-through/fullscreen auto-hide, recenter, privacy mode)
-//! 4. Preferences & About (launch at login, language, diagnostics, GitHub & third-party asset notice)
+//! Modern Windows 10/11 Fluent Settings window rendered with Direct2D + DirectWrite
+//! (matching macOS Settings' card hierarchy, live companion preview, pill toggles, and sleek sliders)
+//! combined with native Win32 EDIT / COMBOBOX controls for full IME, Ctrl+V, and dropdown accessibility.
 
 use crate::{
-    model::{CatTheme, Catalog, KeyboardStyle, KeyboardTheme, Settings, MAX_SCALE, MIN_SCALE},
+    model::{
+        CatTheme, Catalog, KeyboardStyle, KeyboardTheme, Rgb, Settings, SpriteLayout, MAX_SCALE,
+        MIN_SCALE,
+    },
     platform::to_wide,
+    win::render::LayeredSurface,
+};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
 };
 use windows::{
     core::PCWSTR,
     Win32::{
         Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM},
         Graphics::{
-            Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND},
+            Direct2D::{
+                Common::{
+                    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_POINT_2F,
+                    D2D_RECT_F, D2D_SIZE_U,
+                },
+                D2D1CreateFactory, ID2D1Bitmap, ID2D1DCRenderTarget, ID2D1Factory,
+                D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_PROPERTIES, D2D1_ELLIPSE,
+                D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT,
+                D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT,
+                D2D1_RENDER_TARGET_USAGE_NONE, D2D1_ROUNDED_RECT,
+            },
+            DirectWrite::{
+                DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
+                DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_BOLD,
+                DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
+                DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_WORD_WRAPPING_WRAP,
+            },
+            Dwm::{
+                DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+                DWMWINDOWATTRIBUTE,
+            },
+            Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
             Gdi::{
-                CreateFontW, CreatePen, CreateSolidBrush, DeleteObject, FillRect, GetStockObject,
-                LineTo, MoveToEx, RoundRect, SelectObject, SetBkMode, SetTextColor,
-                CLEARTYPE_QUALITY, DEFAULT_CHARSET, DEFAULT_GUI_FONT, HBRUSH, HFONT,
-                OUT_DEFAULT_PRECIS, PS_SOLID, TRANSPARENT,
+                BitBlt, CreateFontW, CreateSolidBrush, DeleteObject, InvalidateRect, RedrawWindow,
+                SetBkColor, SetBkMode, SetTextColor, CLEARTYPE_QUALITY, DEFAULT_CHARSET, HBRUSH,
+                HDC, HFONT, OPAQUE, OUT_DEFAULT_PRECIS, RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE,
+                RDW_UPDATENOW, SRCCOPY,
             },
         },
-        System::LibraryLoader::GetModuleHandleW,
         UI::{
-            Controls::{
-                Dialogs::{GetOpenFileNameW, OFN_FILEMUSTEXIST, OFN_PATHMUSTEXIST, OPENFILENAMEW},
-                TBM_SETPOS, TBM_SETRANGE, TBS_HORZ, TRACKBAR_CLASSW,
+            Controls::Dialogs::{
+                GetOpenFileNameW, OFN_FILEMUSTEXIST, OFN_PATHMUSTEXIST, OPENFILENAMEW,
             },
+            Controls::EM_SETCUEBANNER,
             HiDpi::GetDpiForWindow,
+            Input::KeyboardAndMouse::{ReleaseCapture, SetCapture},
             WindowsAndMessaging::{
-                CreateWindowExW, DestroyWindow, GetClientRect, GetWindowTextLengthW,
-                GetWindowTextW, RegisterClassW, SendMessageW, SetForegroundWindow, SetWindowTextW,
-                ShowWindow, BM_GETCHECK, BM_SETCHECK, BS_AUTOCHECKBOX, BS_PUSHBUTTON,
+                CreateWindowExW, DestroyIcon, DestroyWindow, GetClientRect, GetWindowRect,
+                GetWindowTextLengthW, GetWindowTextW, LoadCursorW, RegisterClassW, SendMessageW,
+                SetCursor, SetForegroundWindow, SetWindowPos, SetWindowTextW, ShowWindow,
                 CBS_DROPDOWNLIST, CB_ADDSTRING, CB_GETCURSEL, CB_RESETCONTENT, CB_SETCURSEL,
-                CS_HREDRAW, CS_VREDRAW, ES_AUTOHSCROLL, HMENU, SW_HIDE, SW_SHOW, WINDOW_EX_STYLE,
-                WINDOW_STYLE, WM_SETFONT, WNDCLASSW, WNDPROC, WS_BORDER, WS_CAPTION, WS_CHILD,
-                WS_EX_CLIENTEDGE, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP,
-                WS_VISIBLE, WS_VSCROLL,
+                CS_HREDRAW, CS_VREDRAW, ES_AUTOHSCROLL, HICON, HMENU, ICON_BIG, ICON_SMALL,
+                IDC_ARROW, IDC_HAND, SWP_NOZORDER, SW_HIDE, SW_SHOW, WINDOW_EX_STYLE, WINDOW_STYLE,
+                WM_SETFONT, WM_SETICON, WNDCLASSW, WNDPROC, WS_BORDER, WS_CAPTION, WS_CHILD,
+                WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
             },
         },
     },
 };
 
-const TBM_GETPOS: u32 = 0x0400;
-
 pub const TAB_COUNT: usize = 4;
+const WIN_W: f64 = 860.0;
+const WIN_H: f64 = 654.0;
+const SIDEBAR_W: f64 = 208.0;
 
-pub const CTRL_TAB_BASE: u16 = 3000;
-pub const CTRL_BREED: u16 = 3101;
-pub const CTRL_HANDOVER: u16 = 3102;
-pub const CTRL_DUEL_VOICE: u16 = 3103;
-pub const CTRL_DUEL_TONE: u16 = 3116;
-pub const CTRL_DUEL_PREVIEW: u16 = 3117;
-pub const CTRL_SCALE: u16 = 3104;
-pub const CTRL_PERSPECTIVE: u16 = 3105;
-pub const CTRL_AUTO_ROTATE: u16 = 3106;
-pub const CTRL_REDUCED_MOTION: u16 = 3107;
-pub const CTRL_LANGUAGE: u16 = 3108;
-pub const CTRL_SHOW_PET: u16 = 3109;
-pub const CTRL_HIDE_FULLSCREEN: u16 = 3110;
-pub const CTRL_ADD_TARGET_APP: u16 = 3111;
-pub const CTRL_CLEAR_TARGET_APPS: u16 = 3112;
-pub const CTRL_ALWAYS_ON_TOP: u16 = 3113;
-pub const CTRL_CLICK_THROUGH: u16 = 3114;
-pub const CTRL_RECENTER: u16 = 3115;
+// Native Win32 child control IDs (ONLY combos + URL edit!)
+pub const CTRL_BREED: u16 = 2100;
+pub const CTRL_URL_EDIT: u16 = 2101;
+pub const CTRL_DUEL_TONE: u16 = 2102;
+pub const CTRL_AUTO_ROTATE: u16 = 2103;
+pub const CTRL_KB_STYLE: u16 = 2104;
+pub const CTRL_KB_THEME: u16 = 2105;
+pub const CTRL_KB_TONE: u16 = 2106;
+pub const CTRL_MOUSE_TONE: u16 = 2107;
 
-pub const CTRL_PAUSED: u16 = 3201;
-pub const CTRL_KEY_BUBBLES: u16 = 3202;
-pub const CTRL_KEY_LABELS: u16 = 3203;
-pub const CTRL_KB_SOUND: u16 = 3204;
-pub const CTRL_KB_TONE: u16 = 3205;
-pub const CTRL_KB_PREVIEW: u16 = 3206;
-pub const CTRL_KB_VOLUME: u16 = 3207;
-pub const CTRL_MOUSE_SOUND: u16 = 3208;
-pub const CTRL_MOUSE_TONE: u16 = 3209;
-pub const CTRL_MOUSE_PREVIEW: u16 = 3210;
-pub const CTRL_MOUSE_VOLUME: u16 = 3211;
-pub const CTRL_KB_STYLE: u16 = 3212;
-pub const CTRL_KB_THEME: u16 = 3213;
+#[derive(Debug, Clone, PartialEq)]
+pub enum SettingsAction {
+    SelectTab(usize),
+    SelectPreset(usize),
+    ImportUrl,
+    OpenCodexSite,
+    ImportLocalFile,
+    OpenCustomDir,
+    SetScale(f64),
+    TogglePerspective,
+    ToggleHandover,
+    ToggleDuelVoice,
+    PreviewDuel,
+    ToggleReducedMotion,
+    TogglePaused,
+    ToggleKeyBubbles,
+    ToggleKeyLabels,
+    ToggleKbSound,
+    PreviewKb,
+    SetKbVolume(u8),
+    ToggleMouseSound,
+    PreviewMouse,
+    SetMouseVolume(u8),
+    ToggleShowPet,
+    ToggleAlwaysOnTop,
+    TogglePrivacy,
+    ToggleClickThrough,
+    RecenterPet,
+    ToggleHideFullscreen,
+    AddTargetApp,
+    ClearTargetApps,
+    ToggleLaunchAtLogin,
+    SetLanguage(String),
+    CopyDiagnostics,
+    OpenRepo,
+    QuitApp,
+}
 
-pub const CTRL_IMPORT_FILE: u16 = 3301;
-pub const CTRL_OPEN_CUSTOM_DIR: u16 = 3302;
-pub const CTRL_IMPORT_URL: u16 = 3304;
-pub const CTRL_OPEN_CODEX_SITE: u16 = 3306;
-pub const CTRL_URL_EDIT: u16 = 3307;
-pub const CTRL_PRESET_BASE: u16 = 3350;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SliderKind {
+    Scale,
+    KbVolume,
+    MouseVolume,
+}
 
-pub const CTRL_PRIVACY_MODE: u16 = 3401;
-pub const CTRL_LAUNCH_LOGIN: u16 = 3402;
-pub const CTRL_COPY_DIAG: u16 = 3501;
-pub const CTRL_OPEN_REPO: u16 = 3502;
-pub const CTRL_QUIT_APP: u16 = 3599;
+#[derive(Debug, Clone)]
+struct HitZone {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    action: SettingsAction,
+    slider: Option<SliderKind>,
+}
 
-const WIN_W: f64 = 840.0;
-const WIN_H: f64 = 660.0;
-const SIDEBAR_W: f64 = 196.0;
+impl HitZone {
+    fn contains(&self, px: f64, py: f64) -> bool {
+        px >= self.x && px <= self.x + self.w && py >= self.y && py <= self.y + self.h
+    }
+}
+
+struct CachedThumb {
+    bitmap: ID2D1Bitmap,
+    layout: SpriteLayout,
+    width: u32,
+    height: u32,
+}
 
 pub struct SettingsWindow {
     pub hwnd: HWND,
     pub active_tab: usize,
     pub dpi_scale: f64,
-    font_body: HFONT,
-    font_bold: HFONT,
-    font_title: HFONT,
-    font_sub: HFONT,
-    win_icon: Option<windows::Win32::UI::WindowsAndMessaging::HICON>,
-    bg_brush: HBRUSH,
-    sidebar_brush: HBRUSH,
-    tab_buttons: Vec<HWND>,
-    tab_titles: [String; TAB_COUNT],
-    panes: [Vec<HWND>; TAB_COUNT],
-    // Live-updated widgets
-    pub breed_combo: HWND,
-    pub scale_label: HWND,
-    pub kb_vol_label: HWND,
-    pub mouse_vol_label: HWND,
-    pub url_edit: HWND,
-    pub custom_status_label: HWND,
-    pub targets_label: HWND,
-    pub status_label: HWND,
-    pub paused_chk: HWND,
-    pub privacy_chk: HWND,
-    pub show_pet_chk: HWND,
-    pub click_through_chk: HWND,
+    #[allow(dead_code)]
+    d2d: ID2D1Factory,
+    rt: ID2D1DCRenderTarget,
+    dwrite: IDWriteFactory,
+    text_formats: HashMap<(u32, u8, u8), IDWriteTextFormat>,
+    app_icon_bmp: Option<ID2D1Bitmap>,
+    thumbs: HashMap<PathBuf, CachedThumb>,
+    font_ctrl: HFONT,
+    white_brush: HBRUSH,
+    win_icon: Option<HICON>,
+    // Native Win32 child controls (EDIT + COMBOBOX only)
+    breed_combo: HWND,
+    url_edit: HWND,
+    duel_tone_combo: HWND,
+    auto_rotate_combo: HWND,
+    kb_style_combo: HWND,
+    kb_theme_combo: HWND,
+    kb_tone_combo: HWND,
+    mouse_tone_combo: HWND,
+    // Dynamic UI state
+    custom_status: String,
+    hit_zones: Vec<HitZone>,
+    hover_idx: Option<usize>,
+    active_slider: Option<(SliderKind, f64, f64)>,
+}
+
+fn c_hex(hex: u32, a: f32) -> D2D1_COLOR_F {
+    D2D1_COLOR_F {
+        r: ((hex >> 16) & 0xFF) as f32 / 255.0,
+        g: ((hex >> 8) & 0xFF) as f32 / 255.0,
+        b: (hex & 0xFF) as f32 / 255.0,
+        a,
+    }
+}
+
+fn d2d_rect(x: f64, y: f64, w: f64, h: f64) -> D2D_RECT_F {
+    D2D_RECT_F {
+        left: x as f32,
+        top: y as f32,
+        right: (x + w) as f32,
+        bottom: (y + h) as f32,
+    }
+}
+
+fn pt(x: f64, y: f64) -> D2D_POINT_2F {
+    D2D_POINT_2F {
+        x: x as f32,
+        y: y as f32,
+    }
 }
 
 impl SettingsWindow {
@@ -130,16 +214,17 @@ impl SettingsWindow {
         wnd_proc: WNDPROC,
         settings: &Settings,
         catalog: &Catalog,
-        listener_ok: bool,
     ) -> Result<Self, String> {
         let en = settings.use_english();
-        let hinst = GetModuleHandleW(None).map_err(|e| format!("GetModuleHandleW: {e}"))?;
-        let cls = to_wide("OpenClackSettingsWindow");
+        let hinst = windows::Win32::System::LibraryLoader::GetModuleHandleW(None)
+            .map_err(|e| format!("GetModuleHandleW: {e}"))?;
+        let cls = to_wide("OpenClackFluentSettingsWindow");
         let wc = WNDCLASSW {
             style: CS_HREDRAW | CS_VREDRAW,
             lpfnWndProc: wnd_proc,
             hInstance: hinst.into(),
             lpszClassName: PCWSTR(cls.as_ptr()),
+            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
             ..Default::default()
         };
         let _ = RegisterClassW(&wc);
@@ -155,8 +240,8 @@ impl SettingsWindow {
             PCWSTR(cls.as_ptr()),
             PCWSTR(to_wide(title).as_ptr()),
             style,
-            180,
-            110,
+            140,
+            80,
             WIN_W as i32,
             WIN_H as i32,
             None,
@@ -166,7 +251,7 @@ impl SettingsWindow {
         )
         .map_err(|e| format!("CreateWindowExW settings: {e}"))?;
 
-        // Enable Windows 11 rounded corners when supported (harmless no-op on Windows 10)
+        // Windows 11 modern rounded corners + seamless soft caption color (harmless no-op on Win10)
         let corner = DWMWCP_ROUND;
         let _ = DwmSetWindowAttribute(
             hwnd,
@@ -174,19 +259,33 @@ impl SettingsWindow {
             &corner as *const _ as *const core::ffi::c_void,
             std::mem::size_of_val(&corner) as u32,
         );
+        let caption_col: u32 = 0x00F7F5F4; // BGR for #F4F5F7
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWINDOWATTRIBUTE(35), // DWMWA_CAPTION_COLOR
+            &caption_col as *const _ as *const core::ffi::c_void,
+            std::mem::size_of_val(&caption_col) as u32,
+        );
+        let border_col: u32 = 0x00EBE6E4; // BGR for #E4E6EB
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWINDOWATTRIBUTE(34), // DWMWA_BORDER_COLOR
+            &border_col as *const _ as *const core::ffi::c_void,
+            std::mem::size_of_val(&border_col) as u32,
+        );
 
         let win_icon = crate::win::tray::create_embedded_hicon();
         if let Some(ico) = win_icon {
             SendMessageW(
                 hwnd,
-                windows::Win32::UI::WindowsAndMessaging::WM_SETICON,
-                WPARAM(windows::Win32::UI::WindowsAndMessaging::ICON_BIG as usize),
+                WM_SETICON,
+                WPARAM(ICON_BIG as usize),
                 LPARAM(ico.0 as isize),
             );
             SendMessageW(
                 hwnd,
-                windows::Win32::UI::WindowsAndMessaging::WM_SETICON,
-                WPARAM(windows::Win32::UI::WindowsAndMessaging::ICON_SMALL as usize),
+                WM_SETICON,
+                WPARAM(ICON_SMALL as usize),
                 LPARAM(ico.0 as isize),
             );
         }
@@ -195,19 +294,47 @@ impl SettingsWindow {
         let s = dpi / 96.0;
         let px = |v: f64| (v * s).round() as i32;
 
-        // Resize outer window cleanly for current DPI
-        let _ = windows::Win32::UI::WindowsAndMessaging::SetWindowPos(
+        // Compute outer window size so the client area is cleanly WIN_W x WIN_H logical px
+        let mut client_rc = RECT::default();
+        let mut win_rc = RECT::default();
+        let _ = GetClientRect(hwnd, &mut client_rc);
+        let _ = GetWindowRect(hwnd, &mut win_rc);
+        let nc_w = (win_rc.right - win_rc.left) - (client_rc.right - client_rc.left);
+        let nc_h = (win_rc.bottom - win_rc.top) - (client_rc.bottom - client_rc.top);
+        let _ = SetWindowPos(
             hwnd,
             None,
-            px(160.0),
-            px(90.0),
-            px(WIN_W),
-            px(WIN_H),
-            windows::Win32::UI::WindowsAndMessaging::SWP_NOZORDER,
+            px(140.0),
+            px(70.0),
+            px(WIN_W) + nc_w,
+            px(WIN_H) + nc_h,
+            SWP_NOZORDER,
         );
+
+        let d2d: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)
+            .map_err(|e| format!("D2D1CreateFactory(settings): {e}"))?;
+        let rt_props = D2D1_RENDER_TARGET_PROPERTIES {
+            r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+            },
+            dpiX: 96.0,
+            dpiY: 96.0,
+            usage: D2D1_RENDER_TARGET_USAGE_NONE,
+            minLevel: D2D1_FEATURE_LEVEL_DEFAULT,
+        };
+        let rt = d2d
+            .CreateDCRenderTarget(&rt_props)
+            .map_err(|e| format!("CreateDCRenderTarget(settings): {e}"))?;
+        let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)
+            .map_err(|e| format!("DWriteCreateFactory(settings): {e}"))?;
+
+        let app_icon_bmp =
+            load_d2d_bitmap_from_bytes(&rt, include_bytes!("../../assets/app-icon.png"));
 
         let font_name = to_wide("Microsoft YaHei UI");
-        let font_body = CreateFontW(
+        let font_ctrl = CreateFontW(
             -px(13.0),
             0,
             0,
@@ -223,121 +350,8 @@ impl SettingsWindow {
             0,
             PCWSTR(font_name.as_ptr()),
         );
-        let font_bold = CreateFontW(
-            -px(13.0),
-            0,
-            0,
-            0,
-            700,
-            0,
-            0,
-            0,
-            DEFAULT_CHARSET.0 as u32,
-            OUT_DEFAULT_PRECIS.0 as u32,
-            0,
-            CLEARTYPE_QUALITY.0 as u32,
-            0,
-            PCWSTR(font_name.as_ptr()),
-        );
-        let font_title = CreateFontW(
-            -px(18.0),
-            0,
-            0,
-            0,
-            700,
-            0,
-            0,
-            0,
-            DEFAULT_CHARSET.0 as u32,
-            OUT_DEFAULT_PRECIS.0 as u32,
-            0,
-            CLEARTYPE_QUALITY.0 as u32,
-            0,
-            PCWSTR(font_name.as_ptr()),
-        );
-        let font_sub = CreateFontW(
-            -px(11.5),
-            0,
-            0,
-            0,
-            400,
-            0,
-            0,
-            0,
-            DEFAULT_CHARSET.0 as u32,
-            OUT_DEFAULT_PRECIS.0 as u32,
-            0,
-            CLEARTYPE_QUALITY.0 as u32,
-            0,
-            PCWSTR(font_name.as_ptr()),
-        );
+        let white_brush = CreateSolidBrush(COLORREF(0x00FFFFFF));
 
-        let bg_brush = CreateSolidBrush(COLORREF(0x00F8F7F5));
-        let sidebar_brush = CreateSolidBrush(COLORREF(0x00F1EFEA));
-
-        let mk_label = |text: &str, x: f64, y: f64, w: f64, h: f64, font: HFONT| -> HWND {
-            let hctl = CreateWindowExW(
-                WINDOW_EX_STYLE(0),
-                PCWSTR(to_wide("STATIC").as_ptr()),
-                PCWSTR(to_wide(text).as_ptr()),
-                WS_CHILD | WS_VISIBLE,
-                px(x),
-                px(y),
-                px(w),
-                px(h),
-                hwnd,
-                None,
-                hinst,
-                None,
-            )
-            .unwrap_or_default();
-            SendMessageW(hctl, WM_SETFONT, WPARAM(font.0 as usize), LPARAM(1));
-            hctl
-        };
-        let mk_btn = |text: &str, x: f64, y: f64, w: f64, h: f64, id: u16| -> HWND {
-            let hctl = CreateWindowExW(
-                WINDOW_EX_STYLE(0),
-                PCWSTR(to_wide("BUTTON").as_ptr()),
-                PCWSTR(to_wide(text).as_ptr()),
-                WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_PUSHBUTTON as u32),
-                px(x),
-                px(y),
-                px(w),
-                px(h),
-                hwnd,
-                HMENU(id as usize as *mut _),
-                hinst,
-                None,
-            )
-            .unwrap_or_default();
-            SendMessageW(hctl, WM_SETFONT, WPARAM(font_body.0 as usize), LPARAM(1));
-            hctl
-        };
-        let mk_chk = |text: &str, x: f64, y: f64, w: f64, h: f64, checked: bool, id: u16| -> HWND {
-            let hctl = CreateWindowExW(
-                WINDOW_EX_STYLE(0),
-                PCWSTR(to_wide("BUTTON").as_ptr()),
-                PCWSTR(to_wide(text).as_ptr()),
-                WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_AUTOCHECKBOX as u32),
-                px(x),
-                px(y),
-                px(w),
-                px(h),
-                hwnd,
-                HMENU(id as usize as *mut _),
-                hinst,
-                None,
-            )
-            .unwrap_or_default();
-            SendMessageW(hctl, WM_SETFONT, WPARAM(font_body.0 as usize), LPARAM(1));
-            SendMessageW(
-                hctl,
-                BM_SETCHECK,
-                WPARAM(if checked { 1 } else { 0 }),
-                LPARAM(0),
-            );
-            hctl
-        };
         let mk_combo = |x: f64, y: f64, w: f64, id: u16| -> HWND {
             let hctl = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
@@ -351,193 +365,34 @@ impl SettingsWindow {
                 px(x),
                 px(y),
                 px(w),
-                px(220.0),
+                px(240.0),
                 hwnd,
                 HMENU(id as usize as *mut _),
                 hinst,
                 None,
             )
             .unwrap_or_default();
-            SendMessageW(hctl, WM_SETFONT, WPARAM(font_body.0 as usize), LPARAM(1));
-            hctl
-        };
-        let mk_slider = |x: f64, y: f64, w: f64, min: i32, max: i32, val: i32, id: u16| -> HWND {
-            let hctl = CreateWindowExW(
-                WINDOW_EX_STYLE(0),
-                TRACKBAR_CLASSW,
-                PCWSTR::null(),
-                WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(TBS_HORZ),
-                px(x),
-                px(y),
-                px(w),
-                px(26.0),
-                hwnd,
-                HMENU(id as usize as *mut _),
-                hinst,
-                None,
-            )
-            .unwrap_or_default();
-            let range = ((max as usize) << 16) | (min as usize & 0xFFFF);
-            SendMessageW(hctl, TBM_SETRANGE, WPARAM(1), LPARAM(range as isize));
-            SendMessageW(hctl, TBM_SETPOS, WPARAM(1), LPARAM(val as isize));
+            SendMessageW(hctl, WM_SETFONT, WPARAM(font_ctrl.0 as usize), LPARAM(1));
             hctl
         };
 
-        // ---- Left Sidebar ----
-        let _ = mk_label("OpenClack", 58.0, 20.0, 128.0, 24.0, font_title);
-        let _ = mk_label(
-            if en {
-                "Desktop Companion"
-            } else {
-                "原生键鼠同步桌宠"
-            },
-            58.0,
-            46.0,
-            128.0,
-            18.0,
-            font_sub,
-        );
-        let tab_names = if en {
-            [
-                "Companion & Look",
-                "Input & Sound",
-                "Window & Privacy",
-                "Preferences",
-            ]
-        } else {
-            ["伙伴与外观", "键鼠与音效", "窗口与隐私", "偏好与关于"]
-        };
-        let mut tab_buttons = Vec::new();
-        for (i, name) in tab_names.iter().enumerate() {
-            let b = mk_btn(
-                name,
-                14.0,
-                84.0 + i as f64 * 40.0,
-                168.0,
-                32.0,
-                CTRL_TAB_BASE + i as u16,
-            );
-            tab_buttons.push(b);
-        }
-        let _ = mk_label(
-            &format!("v{}", env!("CARGO_PKG_VERSION")),
-            18.0,
-            WIN_H - 96.0,
-            80.0,
-            18.0,
-            font_sub,
-        );
-        let _ = mk_btn(
-            if en { "Quit" } else { "退出" },
-            14.0,
-            WIN_H - 72.0,
-            168.0,
-            28.0,
-            CTRL_QUIT_APP,
-        );
+        // Native child controls positioned cleanly inside their exact Direct2D card slots:
+        let rx = SIDEBAR_W + 26.0;
+        let rw = WIN_W - SIDEBAR_W - 52.0; // 600px
+        let right_card_x = rx + 184.0;
+        let right_card_w = rw - 184.0; // 416px
 
-        let rx = SIDEBAR_W + 24.0;
-        let rw = WIN_W - SIDEBAR_W - 56.0;
-
-        // ---- Tab 0: Companion & Look ----
-        let mut p0 = Vec::new();
-        p0.push(mk_label(
-            if en {
-                "Companion & Look"
-            } else {
-                "伙伴与外观"
-            },
-            rx,
-            18.0,
-            rw,
-            28.0,
-            font_title,
-        ));
-        p0.push(mk_label(
-            if en {
-                "Current Companion"
-            } else {
-                "当前伙伴"
-            },
-            rx,
-            58.0,
-            140.0,
-            22.0,
-            font_body,
-        ));
-        let breed_combo = mk_combo(rx + 148.0, 54.0, rw - 148.0, CTRL_BREED);
-        p0.push(breed_combo);
-
-        p0.push(mk_label(
-            if en {
-                "Curated Realistic Cats (auto-downloads from codex-pets.net on first click)"
-            } else {
-                "精选写实猫咪（首次点击自动从 codex-pets.net 下载缓存）"
-            },
-            rx,
-            92.0,
-            rw,
-            18.0,
-            font_sub,
-        ));
-        let presets = CatTheme::predefined_cats();
-        let short_zh = [
-            "灰白长毛",
-            "黑猫小黑",
-            "金渐层",
-            "狸花猫",
-            "布偶猫",
-            "大橘猫",
-            "三花猫",
-            "银渐层",
-        ];
-        let short_en = [
-            "Tuxedo",
-            "Black Cat",
-            "Golden",
-            "Tabby",
-            "Ragdoll",
-            "Orange",
-            "Calico",
-            "Silver",
-        ];
-        let btn_w = (rw - 24.0) / 4.0;
-        for idx in 0..presets.len().min(8) {
-            let col = (idx % 4) as f64;
-            let row = (idx / 4) as f64;
-            let label = if en { short_en[idx] } else { short_zh[idx] };
-            p0.push(mk_btn(
-                label,
-                rx + col * (btn_w + 8.0),
-                116.0 + row * 34.0,
-                btn_w,
-                28.0,
-                CTRL_PRESET_BASE + idx as u16,
-            ));
-        }
-
-        // Import row
-        p0.push(mk_label(
-            if en {
-                "Import More Companions (paste codex-pets.net URL or pet ID)"
-            } else {
-                "导入更多伙伴（粘贴 codex-pets.net 宠物链接或 ID，支持 Ctrl+V）"
-            },
-            rx,
-            196.0,
-            rw,
-            18.0,
-            font_sub,
-        ));
+        // Tab 0 controls
+        let breed_combo = mk_combo(right_card_x + right_card_w - 236.0, 96.0, 220.0, CTRL_BREED);
         let url_edit = CreateWindowExW(
-            WS_EX_CLIENTEDGE,
+            WINDOW_EX_STYLE(0),
             PCWSTR(to_wide("EDIT").as_ptr()),
             PCWSTR::null(),
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
-            px(rx),
-            px(218.0),
-            px(rw - 94.0),
-            px(26.0),
+            px(rx + 18.0),
+            px(324.0),
+            px(rw - 122.0),
+            px(28.0),
             hwnd,
             HMENU(CTRL_URL_EDIT as usize as *mut _),
             hinst,
@@ -547,750 +402,229 @@ impl SettingsWindow {
         SendMessageW(
             url_edit,
             WM_SETFONT,
-            WPARAM(font_body.0 as usize),
+            WPARAM(font_ctrl.0 as usize),
             LPARAM(1),
         );
-        p0.push(url_edit);
-        p0.push(mk_btn(
-            if en { "Import" } else { "导入" },
-            rx + rw - 86.0,
-            218.0,
-            86.0,
-            26.0,
-            CTRL_IMPORT_URL,
-        ));
-        p0.push(mk_btn(
-            if en {
-                "Browse Gallery ↗"
-            } else {
-                "浏览素材库 ↗"
-            },
-            rx,
-            252.0,
-            136.0,
-            26.0,
-            CTRL_OPEN_CODEX_SITE,
-        ));
-        p0.push(mk_btn(
-            if en {
-                "Local File…"
-            } else {
-                "本地导入..."
-            },
-            rx + 144.0,
-            252.0,
-            122.0,
-            26.0,
-            CTRL_IMPORT_FILE,
-        ));
-        p0.push(mk_btn(
-            if en { "Open Folder" } else { "素材目录" },
-            rx + 274.0,
-            252.0,
-            110.0,
-            26.0,
-            CTRL_OPEN_CUSTOM_DIR,
-        ));
-        let custom_status_label = mk_label("", rx, 284.0, rw, 18.0, font_sub);
-        p0.push(custom_status_label);
-
-        // Size & Perspective & Handover
-        p0.push(mk_label(
-            if en { "Pet Size" } else { "桌宠大小" },
-            rx,
-            316.0,
-            110.0,
-            22.0,
-            font_body,
-        ));
-        let scale_label = mk_label(
-            &format!("{:.0}%", settings.scale * 100.0),
-            rx + rw - 56.0,
-            316.0,
-            56.0,
-            22.0,
-            font_body,
-        );
-        p0.push(scale_label);
-        p0.push(mk_slider(
-            rx + 116.0,
-            314.0,
-            rw - 180.0,
-            (MIN_SCALE * 100.0) as i32,
-            (MAX_SCALE * 100.0) as i32,
-            (settings.scale * 100.0).round() as i32,
-            CTRL_SCALE,
-        ));
-
-        p0.push(mk_chk(
-            if en {
-                "Companion Perspective (flip desk 180° toward companion; default is user view)"
-            } else {
-                "伙伴视角翻转（默认人的视角：正放键盘 + 右手鼠标；开启后翻转 180° 朝向伙伴）"
-            },
-            rx,
-            352.0,
-            rw,
-            24.0,
-            settings.cat_perspective,
-            CTRL_PERSPECTIVE,
-        ));
-        p0.push(mk_chk(
-            if en {
-                "Shift Handover Animation (duck-out & paw-wave greeting; typing interrupts)"
-            } else {
-                "换班接力动画（旧伙伴退场 + 新伙伴探头挥爪打招呼，敲键可随时打断）"
-            },
-            rx,
-            384.0,
-            rw,
-            24.0,
-            settings.handover_animation,
-            CTRL_HANDOVER,
-        ));
-        p0.push(mk_chk(
-            if en {
-                "Handover Sound Effect (cute CC0 meow for cats; chime for non-cat companions)"
-            } else {
-                "换班音效（猫咪伙伴默认呆萌喵叫，非猫角色自动切风铃）"
-            },
-            rx,
-            416.0,
-            rw,
-            24.0,
-            settings.duel_voice,
-            CTRL_DUEL_VOICE,
-        ));
-        p0.push(mk_label(
-            if en { "Handover Tone" } else { "换班音色" },
-            rx,
-            450.0,
-            120.0,
-            22.0,
-            font_body,
-        ));
-        let duel_combo = mk_combo(rx + 126.0, 446.0, rw - 216.0, CTRL_DUEL_TONE);
-        for (i, opt) in catalog.duel_tones.iter().enumerate() {
-            let w = to_wide(opt.display_label(en));
-            SendMessageW(
-                duel_combo,
-                CB_ADDSTRING,
-                WPARAM(0),
-                LPARAM(w.as_ptr() as isize),
-            );
-            if opt.id == settings.duel_tone {
-                SendMessageW(duel_combo, CB_SETCURSEL, WPARAM(i), LPARAM(0));
-            }
-        }
-        p0.push(duel_combo);
-        p0.push(mk_btn(
-            if en { "Test" } else { "试听" },
-            rx + rw - 82.0,
-            446.0,
-            82.0,
-            26.0,
-            CTRL_DUEL_PREVIEW,
-        ));
-
-        p0.push(mk_label(
-            if en {
-                "Auto Shift Rotation"
-            } else {
-                "定时自动轮岗"
-            },
-            rx,
-            486.0,
-            140.0,
-            22.0,
-            font_body,
-        ));
-        let rot_combo = mk_combo(rx + 148.0, 482.0, 180.0, CTRL_AUTO_ROTATE);
-        let rot_items = if en {
-            ["Off", "Every 15 min", "Every 30 min", "Every 60 min"]
+        let cue = to_wide(if en {
+            "Paste codex-pets.net URL or pet ID (Ctrl+V)"
         } else {
-            ["关闭", "每 15 分钟", "每 30 分钟", "每 60 分钟"]
+            "粘贴 codex-pets.net 宠物链接或 ID（支持 Ctrl+V）"
+        });
+        SendMessageW(
+            url_edit,
+            EM_SETCUEBANNER,
+            WPARAM(1),
+            LPARAM(cue.as_ptr() as isize),
+        );
+
+        let duel_tone_combo = mk_combo(rx + rw - 324.0, 560.0, 184.0, CTRL_DUEL_TONE);
+        let auto_rotate_combo = mk_combo(rx + 126.0, 602.0, 148.0, CTRL_AUTO_ROTATE);
+
+        // Tab 1 controls
+        let kb_style_combo = mk_combo(rx + rw - 236.0, 178.0, 218.0, CTRL_KB_STYLE);
+        let kb_theme_combo = mk_combo(rx + rw - 236.0, 226.0, 218.0, CTRL_KB_THEME);
+        let kb_tone_combo = mk_combo(rx + rw - 306.0, 424.0, 210.0, CTRL_KB_TONE);
+        let mouse_tone_combo = mk_combo(rx + rw - 306.0, 536.0, 210.0, CTRL_MOUSE_TONE);
+
+        let mut win = Self {
+            hwnd,
+            active_tab: 0,
+            dpi_scale: s,
+            d2d,
+            rt,
+            dwrite,
+            text_formats: HashMap::new(),
+            app_icon_bmp,
+            thumbs: HashMap::new(),
+            font_ctrl,
+            white_brush,
+            win_icon,
+            breed_combo,
+            url_edit,
+            duel_tone_combo,
+            auto_rotate_combo,
+            kb_style_combo,
+            kb_theme_combo,
+            kb_tone_combo,
+            mouse_tone_combo,
+            custom_status: String::new(),
+            hit_zones: Vec::new(),
+            hover_idx: None,
+            active_slider: None,
         };
-        for it in rot_items {
-            let w = to_wide(it);
-            SendMessageW(
-                rot_combo,
-                CB_ADDSTRING,
-                WPARAM(0),
-                LPARAM(w.as_ptr() as isize),
-            );
-        }
-        let rot_idx = match settings.auto_rotate_minutes {
+        win.populate_static_combos(settings, catalog);
+        win.sync_dynamic_state(settings, catalog);
+        win.select_tab(0);
+        Ok(win)
+    }
+
+    unsafe fn populate_static_combos(&self, settings: &Settings, catalog: &Catalog) {
+        let en = settings.use_english();
+        let fill = |combo: HWND, items: &[String], selected: usize| {
+            SendMessageW(combo, CB_RESETCONTENT, WPARAM(0), LPARAM(0));
+            for item in items {
+                let w = to_wide(item);
+                SendMessageW(combo, CB_ADDSTRING, WPARAM(0), LPARAM(w.as_ptr() as isize));
+            }
+            SendMessageW(combo, CB_SETCURSEL, WPARAM(selected), LPARAM(0));
+        };
+
+        let duel_items: Vec<String> = catalog
+            .duel_tones
+            .iter()
+            .map(|o| o.display_label(en).to_string())
+            .collect();
+        let duel_sel = catalog
+            .duel_tones
+            .iter()
+            .position(|o| o.id == settings.duel_tone)
+            .unwrap_or(0);
+        fill(self.duel_tone_combo, &duel_items, duel_sel);
+
+        let rot_items: Vec<String> = if en {
+            vec![
+                "Off".into(),
+                "Every 15 min".into(),
+                "Every 30 min".into(),
+                "Every 60 min".into(),
+            ]
+        } else {
+            vec![
+                "关闭".into(),
+                "每 15 分钟".into(),
+                "每 30 分钟".into(),
+                "每 60 分钟".into(),
+            ]
+        };
+        let rot_sel = match settings.auto_rotate_minutes {
             15 => 1,
             30 => 2,
             60 => 3,
             _ => 0,
         };
-        SendMessageW(rot_combo, CB_SETCURSEL, WPARAM(rot_idx), LPARAM(0));
-        p0.push(rot_combo);
+        fill(self.auto_rotate_combo, &rot_items, rot_sel);
 
-        p0.push(mk_chk(
-            if en { "Reduced Motion" } else { "减弱动效" },
-            rx,
-            522.0,
-            240.0,
-            24.0,
-            settings.reduced_motion,
-            CTRL_REDUCED_MOTION,
-        ));
+        let style_items: Vec<String> = KeyboardStyle::ALL
+            .iter()
+            .map(|s| s.label(en).to_string())
+            .collect();
+        let style_sel = KeyboardStyle::ALL
+            .iter()
+            .position(|&s| s == settings.keyboard_style)
+            .unwrap_or(0);
+        fill(self.kb_style_combo, &style_items, style_sel);
 
-        // ---- Tab 1: Input & Sound ----
-        let mut p1 = Vec::new();
-        p1.push(mk_label(
-            if en {
-                "Input & Sound"
-            } else {
-                "键鼠与音效"
-            },
-            rx,
-            18.0,
-            rw,
-            28.0,
-            font_title,
-        ));
-        let status_label = mk_label("", rx, 56.0, rw, 22.0, font_body);
-        p1.push(status_label);
-        let paused_chk = mk_chk(
-            if en {
-                "Pause Sync"
-            } else {
-                "暂停键鼠同步"
-            },
-            rx,
-            84.0,
-            220.0,
-            24.0,
-            settings.paused,
-            CTRL_PAUSED,
-        );
-        p1.push(paused_chk);
+        let theme_items: Vec<String> = KeyboardTheme::ALL
+            .iter()
+            .map(|t| t.label(en).to_string())
+            .collect();
+        let theme_sel = KeyboardTheme::ALL
+            .iter()
+            .position(|&t| t == settings.keyboard_theme)
+            .unwrap_or(0);
+        fill(self.kb_theme_combo, &theme_items, theme_sel);
 
-        p1.push(mk_label(
-            if en { "Keyboard Style" } else { "键盘款式" },
-            rx,
-            124.0,
-            130.0,
-            22.0,
-            font_body,
-        ));
-        let style_combo = mk_combo(rx + 136.0, 120.0, rw - 136.0, CTRL_KB_STYLE);
-        for (i, st) in KeyboardStyle::ALL.iter().enumerate() {
-            let w = to_wide(st.label(en));
+        let kb_items: Vec<String> = catalog
+            .keyboard_tones
+            .iter()
+            .map(|o| o.display_label(en).to_string())
+            .collect();
+        let kb_sel = catalog
+            .keyboard_tones
+            .iter()
+            .position(|o| o.id == settings.keyboard_tone)
+            .unwrap_or(0);
+        fill(self.kb_tone_combo, &kb_items, kb_sel);
+
+        let ms_items: Vec<String> = catalog
+            .mouse_tones
+            .iter()
+            .map(|o| o.display_label(en).to_string())
+            .collect();
+        let ms_sel = catalog
+            .mouse_tones
+            .iter()
+            .position(|o| o.id == settings.mouse_tone)
+            .unwrap_or(0);
+        fill(self.mouse_tone_combo, &ms_items, ms_sel);
+    }
+
+    pub unsafe fn sync_dynamic_state(&self, settings: &Settings, catalog: &Catalog) {
+        let en = settings.use_english();
+        SendMessageW(self.breed_combo, CB_RESETCONTENT, WPARAM(0), LPARAM(0));
+        let mut sel = 0usize;
+        for (i, cat) in catalog.cats.iter().enumerate() {
+            let w = to_wide(cat.display_name(en));
             SendMessageW(
-                style_combo,
+                self.breed_combo,
                 CB_ADDSTRING,
                 WPARAM(0),
                 LPARAM(w.as_ptr() as isize),
             );
-            if *st == settings.keyboard_style {
-                SendMessageW(style_combo, CB_SETCURSEL, WPARAM(i), LPARAM(0));
+            if cat.id == settings.breed {
+                sel = i;
             }
         }
-        p1.push(style_combo);
-
-        p1.push(mk_label(
-            if en {
-                "Keyboard Palette"
-            } else {
-                "键盘配色"
-            },
-            rx,
-            160.0,
-            130.0,
-            22.0,
-            font_body,
-        ));
-        let theme_combo = mk_combo(rx + 136.0, 156.0, rw - 136.0, CTRL_KB_THEME);
-        for (i, th) in KeyboardTheme::ALL.iter().enumerate() {
-            let w = to_wide(th.label(en));
-            SendMessageW(
-                theme_combo,
-                CB_ADDSTRING,
-                WPARAM(0),
-                LPARAM(w.as_ptr() as isize),
-            );
-            if *th == settings.keyboard_theme {
-                SendMessageW(theme_combo, CB_SETCURSEL, WPARAM(i), LPARAM(0));
-            }
-        }
-        p1.push(theme_combo);
-
-        p1.push(mk_chk(
-            if en {
-                "Show Keycap Legends"
-            } else {
-                "显示键帽字符"
-            },
-            rx,
-            196.0,
-            220.0,
-            24.0,
-            settings.show_key_labels,
-            CTRL_KEY_LABELS,
-        ));
-        p1.push(mk_chk(
-            if en {
-                "Show Floating Key Bubbles"
-            } else {
-                "显示浮动按键气泡"
-            },
-            rx + 236.0,
-            196.0,
-            260.0,
-            24.0,
-            settings.show_key_bubbles,
-            CTRL_KEY_BUBBLES,
-        ));
-
-        // Keyboard Audio
-        p1.push(mk_chk(
-            if en {
-                "Keyboard Mechanical Sound"
-            } else {
-                "机械键盘音效"
-            },
-            rx,
-            242.0,
-            240.0,
-            24.0,
-            settings.keyboard_sound,
-            CTRL_KB_SOUND,
-        ));
-        let kb_combo = mk_combo(rx, 272.0, rw - 92.0, CTRL_KB_TONE);
-        for (i, opt) in catalog.keyboard_tones.iter().enumerate() {
-            let w = to_wide(opt.display_label(en));
-            SendMessageW(
-                kb_combo,
-                CB_ADDSTRING,
-                WPARAM(0),
-                LPARAM(w.as_ptr() as isize),
-            );
-            if opt.id == settings.keyboard_tone {
-                SendMessageW(kb_combo, CB_SETCURSEL, WPARAM(i), LPARAM(0));
-            }
-        }
-        p1.push(kb_combo);
-        p1.push(mk_btn(
-            if en { "Test" } else { "试听" },
-            rx + rw - 82.0,
-            272.0,
-            82.0,
-            26.0,
-            CTRL_KB_PREVIEW,
-        ));
-        p1.push(mk_label(
-            if en {
-                "Keyboard Volume"
-            } else {
-                "键盘音量"
-            },
-            rx,
-            310.0,
-            110.0,
-            22.0,
-            font_body,
-        ));
-        let kb_vol_label = mk_label(
-            &format!("{}%", settings.keyboard_volume),
-            rx + rw - 52.0,
-            310.0,
-            52.0,
-            22.0,
-            font_body,
-        );
-        p1.push(kb_vol_label);
-        p1.push(mk_slider(
-            rx + 116.0,
-            308.0,
-            rw - 176.0,
-            0,
-            100,
-            settings.keyboard_volume as i32,
-            CTRL_KB_VOLUME,
-        ));
-
-        // Mouse Audio
-        p1.push(mk_chk(
-            if en {
-                "Mouse Click Sound"
-            } else {
-                "鼠标微动音效"
-            },
-            rx,
-            356.0,
-            240.0,
-            24.0,
-            settings.mouse_sound,
-            CTRL_MOUSE_SOUND,
-        ));
-        let ms_combo = mk_combo(rx, 386.0, rw - 92.0, CTRL_MOUSE_TONE);
-        for (i, opt) in catalog.mouse_tones.iter().enumerate() {
-            let w = to_wide(opt.display_label(en));
-            SendMessageW(
-                ms_combo,
-                CB_ADDSTRING,
-                WPARAM(0),
-                LPARAM(w.as_ptr() as isize),
-            );
-            if opt.id == settings.mouse_tone {
-                SendMessageW(ms_combo, CB_SETCURSEL, WPARAM(i), LPARAM(0));
-            }
-        }
-        p1.push(ms_combo);
-        p1.push(mk_btn(
-            if en { "Test" } else { "试听" },
-            rx + rw - 82.0,
-            386.0,
-            82.0,
-            26.0,
-            CTRL_MOUSE_PREVIEW,
-        ));
-        p1.push(mk_label(
-            if en { "Mouse Volume" } else { "鼠标音量" },
-            rx,
-            424.0,
-            110.0,
-            22.0,
-            font_body,
-        ));
-        let mouse_vol_label = mk_label(
-            &format!("{}%", settings.mouse_volume),
-            rx + rw - 52.0,
-            424.0,
-            52.0,
-            22.0,
-            font_body,
-        );
-        p1.push(mouse_vol_label);
-        p1.push(mk_slider(
-            rx + 116.0,
-            422.0,
-            rw - 176.0,
-            0,
-            100,
-            settings.mouse_volume as i32,
-            CTRL_MOUSE_VOLUME,
-        ));
-        p1.push(mk_btn(
-            if en {
-                "Open Sound & Extension Folder"
-            } else {
-                "打开扩展与音效目录"
-            },
-            rx,
-            468.0,
-            210.0,
-            28.0,
-            CTRL_OPEN_CUSTOM_DIR,
-        ));
-
-        // ---- Tab 2: Window & Privacy ----
-        let mut p2 = Vec::new();
-        p2.push(mk_label(
-            if en {
-                "Window & Privacy"
-            } else {
-                "窗口与隐私"
-            },
-            rx,
-            18.0,
-            rw,
-            28.0,
-            font_title,
-        ));
-        let show_pet_chk = mk_chk(
-            if en {
-                "Show Desktop Pet"
-            } else {
-                "显示桌宠窗口"
-            },
-            rx,
-            60.0,
-            260.0,
-            24.0,
-            settings.show_pet,
-            CTRL_SHOW_PET,
-        );
-        p2.push(show_pet_chk);
-        p2.push(mk_chk(
-            if en {
-                "Always on Top"
-            } else {
-                "窗口置顶悬浮"
-            },
-            rx,
-            92.0,
-            260.0,
-            24.0,
-            settings.always_on_top,
-            CTRL_ALWAYS_ON_TOP,
-        ));
-        let click_through_chk = mk_chk(
-            if en {
-                "Click-Through (resets on restart so you can always drag it back)"
-            } else {
-                "鼠标完全穿透（重启后自动恢复，防止无法拖回）"
-            },
-            rx,
-            124.0,
-            rw,
-            24.0,
-            settings.click_through,
-            CTRL_CLICK_THROUGH,
-        );
-        p2.push(click_through_chk);
-        p2.push(mk_chk(
-            if en {
-                "Auto-Hide in Fullscreen Target Apps"
-            } else {
-                "指定应用全屏时自动隐藏"
-            },
-            rx,
-            156.0,
-            rw,
-            24.0,
-            settings.hide_in_fullscreen,
-            CTRL_HIDE_FULLSCREEN,
-        ));
-        let targets_label = mk_label("", rx, 188.0, rw - 190.0, 22.0, font_sub);
-        p2.push(targets_label);
-        p2.push(mk_btn(
-            if en { "Add .exe…" } else { "添加应用..." },
-            rx + rw - 180.0,
-            184.0,
-            96.0,
-            26.0,
-            CTRL_ADD_TARGET_APP,
-        ));
-        p2.push(mk_btn(
-            if en { "Clear" } else { "清空" },
-            rx + rw - 76.0,
-            184.0,
-            76.0,
-            26.0,
-            CTRL_CLEAR_TARGET_APPS,
-        ));
-        p2.push(mk_btn(
-            if en {
-                "Reset Pet Position"
-            } else {
-                "重置桌宠到默认位置"
-            },
-            rx,
-            226.0,
-            180.0,
-            28.0,
-            CTRL_RECENTER,
-        ));
-
-        let privacy_chk = mk_chk(
-            if en {
-                "Privacy Mode (hide key highlights and floating bubbles; read-only Raw Input, zero logging)"
-            } else {
-                "隐私模式（隐藏键名高亮和浮动气泡；仅只读内存驱动动画，绝不记录或上传任何输入）"
-            },
-            rx,
-            282.0,
-            rw,
-            28.0,
-            settings.privacy_mode,
-            CTRL_PRIVACY_MODE,
-        );
-        p2.push(privacy_chk);
-
-        // ---- Tab 3: Preferences & About ----
-        let mut p3 = Vec::new();
-        p3.push(mk_label(
-            if en {
-                "Preferences & About"
-            } else {
-                "偏好与关于"
-            },
-            rx,
-            18.0,
-            rw,
-            28.0,
-            font_title,
-        ));
-        p3.push(mk_chk(
-            if en {
-                "Launch at Windows Startup"
-            } else {
-                "开机自动启动（写入当前用户启动项）"
-            },
-            rx,
-            60.0,
-            rw,
-            24.0,
-            settings.launch_at_login,
-            CTRL_LAUNCH_LOGIN,
-        ));
-        p3.push(mk_label(
-            if en { "Language" } else { "界面语言" },
-            rx,
-            98.0,
-            120.0,
-            22.0,
-            font_body,
-        ));
-        let lang_combo = mk_combo(rx + 128.0, 94.0, 180.0, CTRL_LANGUAGE);
-        for it in [
-            if en { "Follow System" } else { "跟随系统" },
-            "简体中文",
-            "English",
-        ] {
-            let w = to_wide(it);
-            SendMessageW(
-                lang_combo,
-                CB_ADDSTRING,
-                WPARAM(0),
-                LPARAM(w.as_ptr() as isize),
-            );
-        }
-        let lang_idx = match settings.language.as_str() {
-            "zh" => 1,
-            "en" => 2,
-            _ => 0,
-        };
-        SendMessageW(lang_combo, CB_SETCURSEL, WPARAM(lang_idx), LPARAM(0));
-        p3.push(lang_combo);
-
-        p3.push(mk_label(
-            &format!("OpenClack {}", env!("CARGO_PKG_VERSION")),
-            rx,
-            154.0,
-            rw,
-            26.0,
-            font_title,
-        ));
-        p3.push(mk_label(
-            if en {
-                "Pure Rust + native Win32 / Direct2D desktop companion. Zero Electron, zero telemetry, MIT open source."
-            } else {
-                "纯 Rust + 原生 Win32 / Direct2D 打造的轻量开源桌面伙伴。零 Electron 依赖，零数据上传，MIT 协议开源。"
-            },
-            rx,
-            188.0,
-            rw,
-            40.0,
-            font_body,
-        ));
-        p3.push(mk_label(
-            if en {
-                "Third-party assets: companion sprites are fetched on demand from codex-pets.net (copyright remains with their respective creators); built-in cat meow uses CC0 audio from Freesound."
-            } else {
-                "第三方素材声明：预设及在线伙伴图集按需从 codex-pets.net 加载，版权归各原作者所有，本软件不内置分发；内置猫咪音效来自 Freesound CC0 公共领域素材。"
-            },
-            rx,
-            234.0,
-            rw,
-            46.0,
-            font_sub,
-        ));
-        p3.push(mk_btn(
-            if en {
-                "Copy Diagnostics"
-            } else {
-                "复制诊断信息"
-            },
-            rx,
-            296.0,
-            150.0,
-            28.0,
-            CTRL_COPY_DIAG,
-        ));
-        p3.push(mk_btn(
-            if en {
-                "GitHub Repository ↗"
-            } else {
-                "GitHub 开源仓库 ↗"
-            },
-            rx + 162.0,
-            296.0,
-            170.0,
-            28.0,
-            CTRL_OPEN_REPO,
-        ));
-
-        let tab_titles: [String; TAB_COUNT] = [
-            tab_names[0].to_string(),
-            tab_names[1].to_string(),
-            tab_names[2].to_string(),
-            tab_names[3].to_string(),
-        ];
-        let mut win = Self {
-            hwnd,
-            active_tab: 0,
-            dpi_scale: s,
-            font_body,
-            font_bold,
-            font_title,
-            font_sub,
-            win_icon,
-            bg_brush,
-            sidebar_brush,
-            tab_buttons,
-            tab_titles,
-            panes: [p0, p1, p2, p3],
-            breed_combo,
-            scale_label,
-            kb_vol_label,
-            mouse_vol_label,
-            url_edit,
-            custom_status_label,
-            targets_label,
-            status_label,
-            paused_chk,
-            privacy_chk,
-            show_pet_chk,
-            click_through_chk,
-        };
-        win.select_tab(0);
-        win.sync_dynamic_state(settings, catalog, listener_ok);
-        Ok(win)
+        SendMessageW(self.breed_combo, CB_SETCURSEL, WPARAM(sel), LPARAM(0));
+        self.request_repaint();
     }
 
     pub unsafe fn select_tab(&mut self, tab: usize) {
-        let idx = tab.min(TAB_COUNT - 1);
-        self.active_tab = idx;
-        for (i, &btn) in self.tab_buttons.iter().enumerate() {
-            let label = if i == idx {
-                format!("▸ {}", self.tab_titles[i])
-            } else {
-                self.tab_titles[i].clone()
-            };
-            let _ = SetWindowTextW(btn, PCWSTR(to_wide(&label).as_ptr()));
-            let font = if i == idx {
-                self.font_bold
-            } else {
-                self.font_body
-            };
-            SendMessageW(btn, WM_SETFONT, WPARAM(font.0 as usize), LPARAM(1));
+        self.active_tab = tab.min(TAB_COUNT - 1);
+        self.hover_idx = None;
+        self.active_slider = None;
+
+        let t0 = if self.active_tab == 0 {
+            SW_SHOW
+        } else {
+            SW_HIDE
+        };
+        let t1 = if self.active_tab == 1 {
+            SW_SHOW
+        } else {
+            SW_HIDE
+        };
+        for h in [
+            self.breed_combo,
+            self.url_edit,
+            self.duel_tone_combo,
+            self.auto_rotate_combo,
+        ] {
+            let _ = ShowWindow(h, t0);
         }
-        for (i, controls) in self.panes.iter().enumerate() {
-            let cmd = if i == idx { SW_SHOW } else { SW_HIDE };
-            for &h in controls {
-                let _ = ShowWindow(h, cmd);
-            }
+        for h in [
+            self.kb_style_combo,
+            self.kb_theme_combo,
+            self.kb_tone_combo,
+            self.mouse_tone_combo,
+        ] {
+            let _ = ShowWindow(h, t1);
         }
-        let _ = windows::Win32::Graphics::Gdi::InvalidateRect(self.hwnd, None, true);
+        self.request_repaint();
+    }
+
+    pub unsafe fn request_repaint(&self) {
+        let _ = RedrawWindow(
+            self.hwnd,
+            None,
+            None,
+            RDW_ERASE | RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW,
+        );
     }
 
     pub unsafe fn show(&self) {
         let _ = ShowWindow(self.hwnd, SW_SHOW);
         let _ = SetForegroundWindow(self.hwnd);
+        self.request_repaint();
     }
 
     pub unsafe fn hide(&self) {
         let _ = ShowWindow(self.hwnd, SW_HIDE);
     }
 
-    pub unsafe fn set_custom_status(&self, msg: &str) {
-        let _ = SetWindowTextW(self.custom_status_label, PCWSTR(to_wide(msg).as_ptr()));
+    pub unsafe fn set_custom_status(&mut self, msg: &str) {
+        self.custom_status = msg.to_string();
+        self.request_repaint();
     }
 
     pub unsafe fn read_url_text(&self) -> String {
@@ -1307,68 +641,1280 @@ impl SettingsWindow {
         let _ = SetWindowTextW(self.url_edit, PCWSTR(to_wide("").as_ptr()));
     }
 
-    pub unsafe fn sync_dynamic_state(
-        &self,
+    pub unsafe fn handle_ctlcolor(&self, hdc: HDC) -> LRESULT {
+        SetBkMode(hdc, OPAQUE);
+        SetBkColor(hdc, COLORREF(0x00FFFFFF));
+        SetTextColor(hdc, COLORREF(0x001F2328));
+        LRESULT(self.white_brush.0 as isize)
+    }
+
+    pub unsafe fn combo_index(hwnd: HWND) -> Option<usize> {
+        let idx = SendMessageW(hwnd, CB_GETCURSEL, WPARAM(0), LPARAM(0)).0;
+        (idx >= 0).then_some(idx as usize)
+    }
+
+    pub unsafe fn on_mouse_move(&mut self, client_x: i32, client_y: i32) -> Option<SettingsAction> {
+        let lx = client_x as f64 / self.dpi_scale;
+        let ly = client_y as f64 / self.dpi_scale;
+        if let Some((kind, sx, sw)) = self.active_slider {
+            return Some(slider_action(kind, ((lx - sx) / sw).clamp(0.0, 1.0)));
+        }
+        let next_hover = self.hit_zones.iter().position(|z| z.contains(lx, ly));
+        if next_hover != self.hover_idx {
+            self.hover_idx = next_hover;
+            let _ = InvalidateRect(self.hwnd, None, false);
+        }
+        None
+    }
+
+    pub unsafe fn on_mouse_down(&mut self, client_x: i32, client_y: i32) -> Option<SettingsAction> {
+        let lx = client_x as f64 / self.dpi_scale;
+        let ly = client_y as f64 / self.dpi_scale;
+        for zone in &self.hit_zones {
+            if zone.contains(lx, ly) {
+                if let Some(kind) = zone.slider {
+                    self.active_slider = Some((kind, zone.x, zone.w));
+                    SetCapture(self.hwnd);
+                    return Some(slider_action(
+                        kind,
+                        ((lx - zone.x) / zone.w).clamp(0.0, 1.0),
+                    ));
+                }
+                return Some(zone.action.clone());
+            }
+        }
+        None
+    }
+
+    pub unsafe fn on_mouse_up(&mut self) {
+        if self.active_slider.take().is_some() {
+            let _ = ReleaseCapture();
+        }
+    }
+
+    pub unsafe fn update_cursor(&self) -> bool {
+        if self.hover_idx.is_some() || self.active_slider.is_some() {
+            if let Ok(cur) = LoadCursorW(None, IDC_HAND) {
+                SetCursor(cur);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Paint the complete anti-aliased Direct2D Fluent UI onto `dst_hdc` via offscreen DIB (zero flicker).
+    pub unsafe fn paint(
+        &mut self,
+        dst_hdc: HDC,
         settings: &Settings,
         catalog: &Catalog,
         listener_ok: bool,
     ) {
-        let en = settings.use_english();
+        let mut rc = RECT::default();
+        if GetClientRect(self.hwnd, &mut rc).is_err() {
+            return;
+        }
+        let w = (rc.right - rc.left).max(1);
+        let h = (rc.bottom - rc.top).max(1);
+        let Ok(surf) = LayeredSurface::new(w, h) else {
+            return;
+        };
 
-        // Repopulate companion dropdown
-        SendMessageW(self.breed_combo, CB_RESETCONTENT, WPARAM(0), LPARAM(0));
-        let mut sel = 0usize;
-        for (i, cat) in catalog.cats.iter().enumerate() {
-            let w = to_wide(cat.display_name(en));
-            SendMessageW(
-                self.breed_combo,
-                CB_ADDSTRING,
-                WPARAM(0),
-                LPARAM(w.as_ptr() as isize),
+        // Preload active companion sprite thumbnail if cached
+        let active_cat = catalog.cat_by_id(&settings.breed).clone();
+        let thumb_path = catalog.custom_image_path(&active_cat);
+        if let Some(ref p) = thumb_path {
+            self.ensure_thumb(p, active_cat.sprite_layout);
+        }
+
+        let bind_rc = RECT {
+            left: 0,
+            top: 0,
+            right: w,
+            bottom: h,
+        };
+        if self.rt.BindDC(surf.hdc, &bind_rc).is_err() {
+            return;
+        }
+
+        self.hit_zones.clear();
+        let s = self.dpi_scale as f32;
+        let scale_mat = windows::Foundation::Numerics::Matrix3x2 {
+            M11: s,
+            M12: 0.0,
+            M21: 0.0,
+            M22: s,
+            M31: 0.0,
+            M32: 0.0,
+        };
+
+        self.rt.BeginDraw();
+        self.rt.SetTransform(&scale_mat);
+        self.rt.Clear(Some(&c_hex(0xF8F9FB, 1.0)));
+
+        self.draw_sidebar(settings);
+        match self.active_tab {
+            0 => self.draw_tab_companion(settings, &active_cat, thumb_path.as_deref()),
+            1 => self.draw_tab_input(settings, listener_ok),
+            2 => self.draw_tab_window(settings),
+            _ => self.draw_tab_about(settings),
+        }
+
+        let _ = self.rt.EndDraw(None, None);
+        let _ = BitBlt(dst_hdc, 0, 0, w, h, surf.hdc, 0, 0, SRCCOPY);
+    }
+
+    /// Capture an offscreen PNG screenshot of this live Direct2D + Win32 Settings window (for CI QA).
+    pub unsafe fn capture_png(&self, path: &Path) -> Result<(), String> {
+        let mut rc = RECT::default();
+        GetWindowRect(self.hwnd, &mut rc).map_err(|e| format!("GetWindowRect: {e}"))?;
+        let w = (rc.right - rc.left).max(1);
+        let h = (rc.bottom - rc.top).max(1);
+        let surf = LayeredSurface::new(w, h)?;
+        let _ = windows::Win32::Storage::Xps::PrintWindow(
+            self.hwnd,
+            surf.hdc,
+            windows::Win32::Storage::Xps::PRINT_WINDOW_FLAGS(2), // PW_RENDERFULLCONTENT
+        );
+        surf.save_png(path, Some(Rgb::from_hex(0xF4F5F7)))
+    }
+
+    unsafe fn ensure_thumb(&mut self, path: &Path, layout: SpriteLayout) {
+        if self.thumbs.contains_key(path) {
+            return;
+        }
+        let Ok(img) = image::open(path) else {
+            return;
+        };
+        let rgba = img.to_rgba8();
+        let (w, h) = rgba.dimensions();
+        if w == 0 || h == 0 {
+            return;
+        }
+        let mut bgra = vec![0u8; (w * h * 4) as usize];
+        for (src, dst) in rgba.as_raw().chunks_exact(4).zip(bgra.chunks_exact_mut(4)) {
+            let a = src[3] as f32 / 255.0;
+            dst[0] = (src[2] as f32 * a).round() as u8;
+            dst[1] = (src[1] as f32 * a).round() as u8;
+            dst[2] = (src[0] as f32 * a).round() as u8;
+            dst[3] = src[3];
+        }
+        let props = D2D1_BITMAP_PROPERTIES {
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+            },
+            dpiX: 96.0,
+            dpiY: 96.0,
+        };
+        if let Ok(bitmap) = self.rt.CreateBitmap(
+            D2D_SIZE_U {
+                width: w,
+                height: h,
+            },
+            Some(bgra.as_ptr() as *const core::ffi::c_void),
+            w * 4,
+            &props,
+        ) {
+            self.thumbs.insert(
+                path.to_path_buf(),
+                CachedThumb {
+                    bitmap,
+                    layout,
+                    width: w,
+                    height: h,
+                },
             );
-            if cat.id == settings.breed {
-                sel = i;
+        }
+    }
+
+    unsafe fn draw_sidebar(&mut self, settings: &Settings) {
+        let en = settings.use_english();
+        // Frosted cool-neutral sidebar surface + crisp 1px divider
+        if let Ok(b) = self.rt.CreateSolidColorBrush(&c_hex(0xF3F4F6, 1.0), None) {
+            self.rt
+                .FillRectangle(&d2d_rect(0.0, 0.0, SIDEBAR_W, WIN_H), &b);
+        }
+        if let Ok(b) = self.rt.CreateSolidColorBrush(&c_hex(0xE2E5EC, 1.0), None) {
+            self.rt
+                .DrawLine(pt(SIDEBAR_W, 0.0), pt(SIDEBAR_W, WIN_H), &b, 1.0, None);
+            self.rt.DrawLine(
+                pt(16.0, WIN_H - 68.0),
+                pt(SIDEBAR_W - 16.0, WIN_H - 68.0),
+                &b,
+                1.0,
+                None,
+            );
+        }
+
+        // Sunny sky-gold brand icon + title
+        if let Some(ref bmp) = self.app_icon_bmp {
+            self.rt.DrawBitmap(
+                bmp,
+                Some(&d2d_rect(18.0, 22.0, 38.0, 38.0)),
+                1.0,
+                D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                None,
+            );
+        }
+        self.draw_text(
+            "OpenClack",
+            66.0,
+            22.0,
+            128.0,
+            22.0,
+            15.0,
+            2,
+            0,
+            c_hex(0x111827, 1.0),
+        );
+        self.draw_text(
+            if en {
+                "Desktop Companion"
+            } else {
+                "原生键鼠同步桌宠"
+            },
+            66.0,
+            43.0,
+            128.0,
+            18.0,
+            11.0,
+            0,
+            0,
+            c_hex(0x6B7280, 1.0),
+        );
+
+        let tabs = if en {
+            [
+                "Companion & Look",
+                "Input & Sound",
+                "Window & Privacy",
+                "Preferences",
+            ]
+        } else {
+            ["伙伴与外观", "键鼠与音效", "窗口与隐私", "偏好与关于"]
+        };
+        for (i, label) in tabs.iter().enumerate() {
+            let y = 84.0 + i as f64 * 42.0;
+            let idx = self.hit_zones.len();
+            self.hit_zones.push(HitZone {
+                x: 12.0,
+                y,
+                w: SIDEBAR_W - 24.0,
+                h: 36.0,
+                action: SettingsAction::SelectTab(i),
+                slider: None,
+            });
+            let active = self.active_tab == i;
+            let hovered = self.hover_idx == Some(idx);
+            if active {
+                self.fill_round_rect(
+                    d2d_rect(12.0, y, SIDEBAR_W - 24.0, 36.0),
+                    9.0,
+                    Some(c_hex(0xFFFFFF, 1.0)),
+                    Some((c_hex(0xD5D9E2, 1.0), 1.0)),
+                );
+                // Fluent left blue accent bar
+                self.fill_round_rect(
+                    d2d_rect(15.0, y + 9.0, 3.2, 18.0),
+                    1.6,
+                    Some(c_hex(0x2563EB, 1.0)),
+                    None,
+                );
+            } else if hovered {
+                self.fill_round_rect(
+                    d2d_rect(12.0, y, SIDEBAR_W - 24.0, 36.0),
+                    9.0,
+                    Some(c_hex(0xE8EAEF, 1.0)),
+                    None,
+                );
+            }
+            self.draw_nav_icon(i, 28.0, y + 18.0, if active { 0x2563EB } else { 0x6B7280 });
+            self.draw_text(
+                label,
+                46.0,
+                y,
+                SIDEBAR_W - 64.0,
+                36.0,
+                13.0,
+                if active { 1 } else { 0 },
+                0,
+                if active {
+                    c_hex(0x111827, 1.0)
+                } else {
+                    c_hex(0x4B5563, 1.0)
+                },
+            );
+        }
+
+        // Bottom footer: OpenClack + version + rounded power/quit button
+        self.draw_text(
+            "OpenClack",
+            18.0,
+            WIN_H - 54.0,
+            110.0,
+            20.0,
+            12.5,
+            2,
+            0,
+            c_hex(0x1F2937, 1.0),
+        );
+        self.draw_text(
+            &format!("v{}", env!("CARGO_PKG_VERSION")),
+            18.0,
+            WIN_H - 35.0,
+            90.0,
+            16.0,
+            11.0,
+            0,
+            0,
+            c_hex(0x6B7280, 1.0),
+        );
+        let q_idx = self.hit_zones.len();
+        self.hit_zones.push(HitZone {
+            x: SIDEBAR_W - 48.0,
+            y: WIN_H - 50.0,
+            w: 32.0,
+            h: 32.0,
+            action: SettingsAction::QuitApp,
+            slider: None,
+        });
+        let q_hov = self.hover_idx == Some(q_idx);
+        self.fill_round_rect(
+            d2d_rect(SIDEBAR_W - 48.0, WIN_H - 50.0, 32.0, 32.0),
+            8.0,
+            Some(c_hex(if q_hov { 0xE2E5EC } else { 0xE9ECEF }, 1.0)),
+            Some((c_hex(0xD8DCE4, 1.0), 1.0)),
+        );
+        // Clean power symbol
+        if let Ok(b) = self.rt.CreateSolidColorBrush(&c_hex(0x4B5563, 1.0), None) {
+            let cx = SIDEBAR_W - 32.0;
+            let cy = WIN_H - 34.0;
+            let ell = D2D1_ELLIPSE {
+                point: pt(cx, cy + 1.0),
+                radiusX: 5.8,
+                radiusY: 5.8,
+            };
+            self.rt.DrawEllipse(&ell, &b, 1.5, None);
+            self.rt
+                .DrawLine(pt(cx, cy - 6.5), pt(cx, cy - 0.5), &b, 1.7, None);
+        }
+    }
+
+    unsafe fn draw_nav_icon(&self, idx: usize, cx: f64, cy: f64, hex: u32) {
+        let Ok(b) = self.rt.CreateSolidColorBrush(&c_hex(hex, 1.0), None) else {
+            return;
+        };
+        match idx {
+            0 => {
+                // Sparkle / Companion diamond
+                self.rt
+                    .DrawLine(pt(cx, cy - 6.0), pt(cx, cy + 6.0), &b, 1.5, None);
+                self.rt
+                    .DrawLine(pt(cx - 6.0, cy), pt(cx + 6.0, cy), &b, 1.5, None);
+                let ell = D2D1_ELLIPSE {
+                    point: pt(cx, cy),
+                    radiusX: 2.6,
+                    radiusY: 2.6,
+                };
+                self.rt.FillEllipse(&ell, &b);
+            }
+            1 => {
+                // Keyboard icon
+                self.fill_round_rect(
+                    d2d_rect(cx - 7.5, cy - 5.0, 15.0, 10.0),
+                    2.5,
+                    None,
+                    Some((c_hex(hex, 1.0), 1.4)),
+                );
+                self.rt.DrawLine(
+                    pt(cx - 4.0, cy + 2.0),
+                    pt(cx + 4.0, cy + 2.0),
+                    &b,
+                    1.4,
+                    None,
+                );
+            }
+            2 => {
+                // Window / Privacy frame
+                self.fill_round_rect(
+                    d2d_rect(cx - 7.0, cy - 5.5, 14.0, 11.0),
+                    2.5,
+                    None,
+                    Some((c_hex(hex, 1.0), 1.4)),
+                );
+                self.rt.DrawLine(
+                    pt(cx - 6.5, cy - 1.5),
+                    pt(cx + 6.5, cy - 1.5),
+                    &b,
+                    1.2,
+                    None,
+                );
+            }
+            _ => {
+                // Gear / Preferences circle
+                let outer = D2D1_ELLIPSE {
+                    point: pt(cx, cy),
+                    radiusX: 5.5,
+                    radiusY: 5.5,
+                };
+                let inner = D2D1_ELLIPSE {
+                    point: pt(cx, cy),
+                    radiusX: 2.0,
+                    radiusY: 2.0,
+                };
+                self.rt.DrawEllipse(&outer, &b, 1.5, None);
+                self.rt.FillEllipse(&inner, &b);
             }
         }
-        SendMessageW(self.breed_combo, CB_SETCURSEL, WPARAM(sel), LPARAM(0));
+    }
 
-        let _ = SetWindowTextW(
-            self.scale_label,
-            PCWSTR(to_wide(&format!("{:.0}%", settings.scale * 100.0)).as_ptr()),
-        );
-        let _ = SetWindowTextW(
-            self.kb_vol_label,
-            PCWSTR(to_wide(&format!("{}%", settings.keyboard_volume)).as_ptr()),
-        );
-        let _ = SetWindowTextW(
-            self.mouse_vol_label,
-            PCWSTR(to_wide(&format!("{}%", settings.mouse_volume)).as_ptr()),
+    unsafe fn draw_tab_companion(
+        &mut self,
+        settings: &Settings,
+        active_cat: &CatTheme,
+        thumb_path: Option<&Path>,
+    ) {
+        let en = settings.use_english();
+        let rx = SIDEBAR_W + 26.0;
+        let rw = WIN_W - SIDEBAR_W - 52.0;
+
+        self.draw_page_header(
+            rx,
+            if en {
+                "Companion & Look"
+            } else {
+                "伙伴与外观"
+            },
+            if en {
+                "Switch realistic cats, import any Codex Pets character, and tune size & handover."
+            } else {
+                "切换写实猫咪、导入任意 Codex Pets 角色，并调整桌宠大小与换班动效。"
+            },
         );
 
-        let status = if settings.paused {
-            if en {
-                "Sync Status: Paused"
-            } else {
-                "同步状态：已暂停"
+        // Top-Left Card: Live Companion Preview (exact macOS parity!)
+        self.draw_card(rx, 80.0, 172.0, 194.0);
+        let av_cx = rx + 86.0;
+        let av_cy = 148.0;
+        if let Ok(b) = self.rt.CreateSolidColorBrush(&c_hex(0xEEF0F4, 1.0), None) {
+            let ell = D2D1_ELLIPSE {
+                point: pt(av_cx, av_cy),
+                radiusX: 50.0,
+                radiusY: 50.0,
+            };
+            self.rt.FillEllipse(&ell, &b);
+        }
+        if let Some(p) = thumb_path {
+            if let Some(thumb) = self.thumbs.get(p) {
+                let src = match thumb.layout {
+                    SpriteLayout::CodexV2 => Some(D2D_RECT_F {
+                        left: 0.0,
+                        top: 0.0,
+                        right: thumb.width as f32 / 8.0,
+                        bottom: thumb.height as f32 / 11.0,
+                    }),
+                    SpriteLayout::CodexV1 => Some(D2D_RECT_F {
+                        left: 0.0,
+                        top: 0.0,
+                        right: thumb.width as f32 / 8.0,
+                        bottom: thumb.height as f32 / 9.0,
+                    }),
+                    _ => None,
+                };
+                self.rt.DrawBitmap(
+                    &thumb.bitmap,
+                    Some(&d2d_rect(av_cx - 46.0, av_cy - 50.0, 92.0, 100.0)),
+                    1.0,
+                    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                    src.as_ref().map(|r| r as *const D2D_RECT_F),
+                );
             }
-        } else if listener_ok {
-            if en {
-                "Sync Status: Active (Windows Raw Input connected)"
-            } else {
-                "同步状态：已连接（Windows Raw Input 全局实时同步）"
-            }
-        } else if en {
-            "Sync Status: Listener inactive"
+        }
+        self.draw_text(
+            active_cat.display_name(en),
+            rx + 8.0,
+            214.0,
+            156.0,
+            22.0,
+            13.0,
+            2,
+            1,
+            c_hex(0x111827, 1.0),
+        );
+        let author_text = if active_cat.author.is_empty() {
+            "OpenClack".to_string()
         } else {
-            "同步状态：监听未启动"
+            format!("by {}", active_cat.author)
         };
-        let _ = SetWindowTextW(self.status_label, PCWSTR(to_wide(status).as_ptr()));
+        self.draw_text(
+            &author_text,
+            rx + 8.0,
+            236.0,
+            156.0,
+            18.0,
+            11.0,
+            0,
+            1,
+            c_hex(0x6B7280, 1.0),
+        );
 
+        // Top-Right Card: Companion Picker + 8 Preset Pill Chips
+        let rcx = rx + 184.0;
+        let rcw = rw - 184.0;
+        self.draw_card(rcx, 80.0, rcw, 194.0);
+        self.draw_text(
+            if en {
+                "Active Companion"
+            } else {
+                "当前伙伴"
+            },
+            rcx + 18.0,
+            96.0,
+            140.0,
+            24.0,
+            13.0,
+            1,
+            0,
+            c_hex(0x111827, 1.0),
+        );
+        self.draw_divider(rcx + 16.0, 134.0, rcw - 32.0);
+        self.draw_text(
+            if en {
+                "Curated Realistic Cats"
+            } else {
+                "精选写实猫咪"
+            },
+            rcx + 18.0,
+            144.0,
+            240.0,
+            18.0,
+            11.5,
+            0,
+            0,
+            c_hex(0x4B5563, 1.0),
+        );
+
+        let presets = CatTheme::predefined_cats();
+        let chip_w = (rcw - 36.0 - 24.0) / 4.0;
+        for (idx, cat) in presets.iter().enumerate() {
+            let col = (idx % 4) as f64;
+            let row = (idx / 4) as f64;
+            let cx = rcx + 18.0 + col * (chip_w + 8.0);
+            let cy = 168.0 + row * 36.0;
+            let short = if en {
+                cat.name_en.split(' ').next().unwrap_or(&cat.name_en)
+            } else {
+                cat.name.split(" · ").next().unwrap_or(&cat.name)
+            };
+            let is_active = settings.breed == cat.id;
+            self.draw_chip(
+                cx,
+                cy,
+                chip_w,
+                28.0,
+                short,
+                is_active,
+                SettingsAction::SelectPreset(idx),
+            );
+        }
+        self.draw_text(
+            if en {
+                "First click downloads & caches automatically from codex-pets.net"
+            } else {
+                "首次点击自动从 codex-pets.net 下载并缓存"
+            },
+            rcx + 18.0,
+            244.0,
+            rcw - 36.0,
+            18.0,
+            11.0,
+            0,
+            0,
+            c_hex(0x6B7280, 1.0),
+        );
+
+        // Middle Card: Import More Companions
+        self.draw_card(rx, 286.0, rw, 114.0);
+        self.draw_text(
+            if en {
+                "Import More Companions"
+            } else {
+                "导入更多伙伴"
+            },
+            rx + 18.0,
+            298.0,
+            240.0,
+            20.0,
+            13.0,
+            1,
+            0,
+            c_hex(0x111827, 1.0),
+        );
+        self.draw_button(
+            rx + rw - 94.0,
+            324.0,
+            76.0,
+            28.0,
+            if en { "Import" } else { "导入" },
+            true,
+            SettingsAction::ImportUrl,
+        );
+        self.draw_button(
+            rx + 18.0,
+            362.0,
+            118.0,
+            26.0,
+            if en {
+                "Browse Gallery ↗"
+            } else {
+                "浏览素材库 ↗"
+            },
+            false,
+            SettingsAction::OpenCodexSite,
+        );
+        self.draw_button(
+            rx + 144.0,
+            362.0,
+            100.0,
+            26.0,
+            if en {
+                "Local File…"
+            } else {
+                "本地导入..."
+            },
+            false,
+            SettingsAction::ImportLocalFile,
+        );
+        self.draw_button(
+            rx + 252.0,
+            362.0,
+            90.0,
+            26.0,
+            if en { "Open Folder" } else { "素材目录" },
+            false,
+            SettingsAction::OpenCustomDir,
+        );
+        if !self.custom_status.is_empty() {
+            let status_copy = self.custom_status.clone();
+            self.draw_text(
+                &status_copy,
+                rx + 354.0,
+                362.0,
+                rw - 372.0,
+                26.0,
+                11.5,
+                0,
+                0,
+                c_hex(0x2563EB, 1.0),
+            );
+        }
+
+        // Bottom Card: Size & Handover Motion
+        self.draw_text(
+            if en {
+                "SIZE & HANDOVER"
+            } else {
+                "大小与换班动效"
+            },
+            rx + 4.0,
+            408.0,
+            240.0,
+            18.0,
+            11.5,
+            1,
+            0,
+            c_hex(0x6B7280, 1.0),
+        );
+        self.draw_card(rx, 430.0, rw, 206.0);
+
+        // Row 1: Pet Size slider
+        self.draw_text(
+            if en { "Pet Size" } else { "桌宠大小" },
+            rx + 18.0,
+            438.0,
+            120.0,
+            28.0,
+            13.0,
+            1,
+            0,
+            c_hex(0x111827, 1.0),
+        );
+        let scale_norm = ((settings.scale - MIN_SCALE) / (MAX_SCALE - MIN_SCALE)).clamp(0.0, 1.0);
+        self.draw_slider(rx + rw - 246.0, 444.0, 174.0, scale_norm, SliderKind::Scale);
+        self.draw_text(
+            &format!("{:.0}%", settings.scale * 100.0),
+            rx + rw - 62.0,
+            438.0,
+            44.0,
+            28.0,
+            12.5,
+            0,
+            2,
+            c_hex(0x4B5563, 1.0),
+        );
+
+        self.draw_divider(rx + 16.0, 472.0, rw - 32.0);
+        self.draw_toggle_row(
+            rx,
+            474.0,
+            rw,
+            if en {
+                "Companion Perspective"
+            } else {
+                "伙伴视角翻转"
+            },
+            Some(if en {
+                "Default user view (upright keyboard + right mouse); flip 180° to face companion."
+            } else {
+                "默认人的视角（正放键盘 + 右手鼠标）；开启后键鼠翻转 180° 朝向伙伴。"
+            }),
+            settings.cat_perspective,
+            SettingsAction::TogglePerspective,
+        );
+
+        self.draw_divider(rx + 16.0, 516.0, rw - 32.0);
+        self.draw_toggle_row(
+            rx,
+            518.0,
+            rw,
+            if en {
+                "Shift Handover Animation"
+            } else {
+                "换班接力动画"
+            },
+            Some(if en {
+                "Smooth duck-out & paw-wave greeting on switch (typing interrupts immediately)."
+            } else {
+                "切换伙伴时播放退场与探头挥爪打招呼动画（敲键可随时打断）。"
+            }),
+            settings.handover_animation,
+            SettingsAction::ToggleHandover,
+        );
+
+        self.draw_divider(rx + 16.0, 554.0, rw - 32.0);
+        // Row 4: Handover sound (combo + preview button + toggle)
+        self.draw_text(
+            if en { "Handover Sound" } else { "换班音效" },
+            rx + 18.0,
+            558.0,
+            130.0,
+            28.0,
+            13.0,
+            1,
+            0,
+            c_hex(0x111827, 1.0),
+        );
+        self.draw_button(
+            rx + rw - 132.0,
+            560.0,
+            54.0,
+            24.0,
+            if en { "Test" } else { "试听" },
+            false,
+            SettingsAction::PreviewDuel,
+        );
+        self.draw_toggle(
+            rx + rw - 62.0,
+            561.0,
+            settings.duel_voice,
+            SettingsAction::ToggleDuelVoice,
+        );
+
+        self.draw_divider(rx + 16.0, 596.0, rw - 32.0);
+        // Row 5: Auto rotate + Reduced motion
+        self.draw_text(
+            if en { "Auto Rotate" } else { "定时轮岗" },
+            rx + 18.0,
+            600.0,
+            100.0,
+            26.0,
+            13.0,
+            1,
+            0,
+            c_hex(0x111827, 1.0),
+        );
+        self.draw_text(
+            if en { "Reduced Motion" } else { "减弱动效" },
+            rx + rw - 156.0,
+            600.0,
+            84.0,
+            26.0,
+            13.0,
+            0,
+            2,
+            c_hex(0x374151, 1.0),
+        );
+        self.draw_toggle(
+            rx + rw - 62.0,
+            602.0,
+            settings.reduced_motion,
+            SettingsAction::ToggleReducedMotion,
+        );
+    }
+
+    unsafe fn draw_tab_input(&mut self, settings: &Settings, listener_ok: bool) {
+        let en = settings.use_english();
+        let rx = SIDEBAR_W + 26.0;
+        let rw = WIN_W - SIDEBAR_W - 52.0;
+
+        self.draw_page_header(
+            rx,
+            if en { "Input & Sound" } else { "键鼠与音效" },
+            if en {
+                "Customize keyboard style, companion-matched palette, key bubbles, and mechanical sound."
+            } else {
+                "自定义键盘款式与角色自适配配色、按键气泡，以及机械键盘与鼠标音效。"
+            },
+        );
+
+        // Status Banner Card (matches macOS settings-input.png!)
+        self.draw_card(rx, 80.0, rw, 54.0);
+        self.draw_text(
+            if en {
+                "Global Input Sync"
+            } else {
+                "全局键鼠同步"
+            },
+            rx + 18.0,
+            80.0,
+            130.0,
+            54.0,
+            13.0,
+            1,
+            0,
+            c_hex(0x111827, 1.0),
+        );
+        let (dot_hex, status_str) = if settings.paused {
+            (0xF59E0B, if en { "Paused" } else { "已暂停" })
+        } else if listener_ok {
+            (
+                0x22C55E,
+                if en {
+                    "Connected (Raw Input)"
+                } else {
+                    "已连接（Raw Input）"
+                },
+            )
+        } else {
+            (0xEF4444, if en { "Inactive" } else { "未启动" })
+        };
+        if let Ok(b) = self.rt.CreateSolidColorBrush(&c_hex(dot_hex, 1.0), None) {
+            let ell = D2D1_ELLIPSE {
+                point: pt(rx + 154.0, 107.0),
+                radiusX: 4.5,
+                radiusY: 4.5,
+            };
+            self.rt.FillEllipse(&ell, &b);
+        }
+        self.draw_text(
+            status_str,
+            rx + 166.0,
+            80.0,
+            220.0,
+            54.0,
+            12.5,
+            1,
+            0,
+            c_hex(dot_hex, 1.0),
+        );
+        self.draw_text(
+            if en { "Pause" } else { "暂停" },
+            rx + rw - 118.0,
+            80.0,
+            46.0,
+            54.0,
+            12.5,
+            0,
+            2,
+            c_hex(0x6B7280, 1.0),
+        );
+        self.draw_toggle(
+            rx + rw - 62.0,
+            96.0,
+            settings.paused,
+            SettingsAction::TogglePaused,
+        );
+
+        // Card 1: Keyboard Appearance & Bubbles
+        self.draw_text(
+            if en {
+                "KEYBOARD & INDICATORS"
+            } else {
+                "键盘外观与按键提示"
+            },
+            rx + 4.0,
+            144.0,
+            240.0,
+            18.0,
+            11.5,
+            1,
+            0,
+            c_hex(0x6B7280, 1.0),
+        );
+        self.draw_card(rx, 166.0, rw, 186.0);
+        self.draw_text(
+            if en { "Keyboard Style" } else { "键盘款式" },
+            rx + 18.0,
+            174.0,
+            180.0,
+            30.0,
+            13.0,
+            1,
+            0,
+            c_hex(0x111827, 1.0),
+        );
+        self.draw_divider(rx + 16.0, 214.0, rw - 32.0);
+        self.draw_text(
+            if en {
+                "Keyboard Palette"
+            } else {
+                "键盘配色"
+            },
+            rx + 18.0,
+            220.0,
+            180.0,
+            20.0,
+            13.0,
+            1,
+            0,
+            c_hex(0x111827, 1.0),
+        );
+        self.draw_text(
+            if en {
+                "Auto-matches your active companion's real colors."
+            } else {
+                "默认自动提取当前伙伴主色调，也可指定固定主题。"
+            },
+            rx + 18.0,
+            240.0,
+            320.0,
+            16.0,
+            11.0,
+            0,
+            0,
+            c_hex(0x6B7280, 1.0),
+        );
+        self.draw_divider(rx + 16.0, 266.0, rw - 32.0);
+        self.draw_toggle_row(
+            rx,
+            270.0,
+            rw,
+            if en {
+                "Floating Key Bubbles"
+            } else {
+                "按键浮动气泡"
+            },
+            None,
+            settings.show_key_bubbles,
+            SettingsAction::ToggleKeyBubbles,
+        );
+        self.draw_divider(rx + 16.0, 310.0, rw - 32.0);
+        self.draw_toggle_row(
+            rx,
+            312.0,
+            rw,
+            if en {
+                "Keycap Legends"
+            } else {
+                "键盘键帽字符"
+            },
+            None,
+            settings.show_key_labels,
+            SettingsAction::ToggleKeyLabels,
+        );
+
+        // Card 2: Tactile Audio Feedback
+        self.draw_text(
+            if en {
+                "ACOUSTIC FEEDBACK"
+            } else {
+                "声效反馈"
+            },
+            rx + 4.0,
+            362.0,
+            240.0,
+            18.0,
+            11.5,
+            1,
+            0,
+            c_hex(0x6B7280, 1.0),
+        );
+        self.draw_card(rx, 384.0, rw, 250.0);
+        self.draw_toggle_row(
+            rx,
+            386.0,
+            rw,
+            if en {
+                "Mechanical Keyboard Sound"
+            } else {
+                "键盘敲击声"
+            },
+            None,
+            settings.keyboard_sound,
+            SettingsAction::ToggleKbSound,
+        );
+        self.draw_text(
+            if en { "Switch Tone" } else { "轴体音色" },
+            rx + 18.0,
+            424.0,
+            130.0,
+            26.0,
+            12.5,
+            0,
+            0,
+            c_hex(0x374151, 1.0),
+        );
+        self.draw_button(
+            rx + rw - 84.0,
+            424.0,
+            66.0,
+            26.0,
+            if en { "Preview" } else { "试听" },
+            false,
+            SettingsAction::PreviewKb,
+        );
+        self.draw_text(
+            if en {
+                "Keyboard Volume"
+            } else {
+                "键盘音量"
+            },
+            rx + 18.0,
+            458.0,
+            130.0,
+            26.0,
+            12.5,
+            0,
+            0,
+            c_hex(0x374151, 1.0),
+        );
+        self.draw_slider(
+            rx + rw - 246.0,
+            464.0,
+            174.0,
+            settings.keyboard_volume as f64 / 100.0,
+            SliderKind::KbVolume,
+        );
+        self.draw_text(
+            &format!("{}%", settings.keyboard_volume),
+            rx + rw - 62.0,
+            458.0,
+            44.0,
+            26.0,
+            12.5,
+            0,
+            2,
+            c_hex(0x4B5563, 1.0),
+        );
+
+        self.draw_divider(rx + 16.0, 492.0, rw - 32.0);
+        self.draw_toggle_row(
+            rx,
+            496.0,
+            rw,
+            if en {
+                "Mouse Click Sound"
+            } else {
+                "鼠标点击声"
+            },
+            None,
+            settings.mouse_sound,
+            SettingsAction::ToggleMouseSound,
+        );
+        self.draw_text(
+            if en {
+                "Microswitch Tone"
+            } else {
+                "微动音色"
+            },
+            rx + 18.0,
+            536.0,
+            130.0,
+            26.0,
+            12.5,
+            0,
+            0,
+            c_hex(0x374151, 1.0),
+        );
+        self.draw_button(
+            rx + rw - 84.0,
+            536.0,
+            66.0,
+            26.0,
+            if en { "Preview" } else { "试听" },
+            false,
+            SettingsAction::PreviewMouse,
+        );
+        self.draw_text(
+            if en { "Mouse Volume" } else { "鼠标音量" },
+            rx + 18.0,
+            568.0,
+            130.0,
+            26.0,
+            12.5,
+            0,
+            0,
+            c_hex(0x374151, 1.0),
+        );
+        self.draw_slider(
+            rx + rw - 246.0,
+            574.0,
+            174.0,
+            settings.mouse_volume as f64 / 100.0,
+            SliderKind::MouseVolume,
+        );
+        self.draw_text(
+            &format!("{}%", settings.mouse_volume),
+            rx + rw - 62.0,
+            568.0,
+            44.0,
+            26.0,
+            12.5,
+            0,
+            2,
+            c_hex(0x4B5563, 1.0),
+        );
+        self.draw_button(
+            rx + 18.0,
+            598.0,
+            188.0,
+            26.0,
+            if en {
+                "Open Sound Pack Folder"
+            } else {
+                "打开自定义音效目录"
+            },
+            false,
+            SettingsAction::OpenCustomDir,
+        );
+    }
+
+    unsafe fn draw_tab_window(&mut self, settings: &Settings) {
+        let en = settings.use_english();
+        let rx = SIDEBAR_W + 26.0;
+        let rw = WIN_W - SIDEBAR_W - 52.0;
+
+        self.draw_page_header(
+            rx,
+            if en { "Window & Privacy" } else { "窗口与隐私" },
+            if en {
+                "Control desktop layering, privacy protection, click-through, and fullscreen courtesy."
+            } else {
+                "管理桌宠窗口层级、隐私模式、完全穿透与全屏应用自动隐藏规则。"
+            },
+        );
+
+        self.draw_card(rx, 80.0, rw, 232.0);
+        self.draw_toggle_row(
+            rx,
+            84.0,
+            rw,
+            if en {
+                "Show Desktop Pet"
+            } else {
+                "显示桌面伙伴"
+            },
+            None,
+            settings.show_pet,
+            SettingsAction::ToggleShowPet,
+        );
+        self.draw_divider(rx + 16.0, 126.0, rw - 32.0);
+        self.draw_toggle_row(
+            rx,
+            130.0,
+            rw,
+            if en {
+                "Always on Top"
+            } else {
+                "始终置顶（悬浮在其他窗口上方）"
+            },
+            None,
+            settings.always_on_top,
+            SettingsAction::ToggleAlwaysOnTop,
+        );
+        self.draw_divider(rx + 16.0, 172.0, rw - 32.0);
+        self.draw_toggle_row(
+            rx,
+            176.0,
+            rw,
+            if en { "Privacy Mode" } else { "隐私模式" },
+            Some(if en {
+                "Hide exact key highlights and floating bubbles while keeping cat animations."
+            } else {
+                "仅保留猫咪陪伴动作，隐藏具体按键高亮与浮动气泡。"
+            }),
+            settings.privacy_mode,
+            SettingsAction::TogglePrivacy,
+        );
+        self.draw_divider(rx + 16.0, 222.0, rw - 32.0);
+        self.draw_toggle_row(
+            rx,
+            226.0,
+            rw,
+            if en {
+                "Click-Through Mode"
+            } else {
+                "完全穿透模式"
+            },
+            Some(if en {
+                "Clicks pass through to windows below; resets automatically on restart."
+            } else {
+                "鼠标操作直接穿透桌宠，可通过右下角系统托盘随时恢复，重启后自动复位。"
+            }),
+            settings.click_through,
+            SettingsAction::ToggleClickThrough,
+        );
+        self.draw_button(
+            rx + 18.0,
+            276.0,
+            138.0,
+            26.0,
+            if en {
+                "Recenter Pet"
+            } else {
+                "重置桌宠位置"
+            },
+            false,
+            SettingsAction::RecenterPet,
+        );
+
+        // Fullscreen courtesy card
+        self.draw_text(
+            if en {
+                "FULLSCREEN COURTESY"
+            } else {
+                "全屏礼让"
+            },
+            rx + 4.0,
+            326.0,
+            240.0,
+            18.0,
+            11.5,
+            1,
+            0,
+            c_hex(0x6B7280, 1.0),
+        );
+        self.draw_card(rx, 348.0, rw, 152.0);
+        self.draw_toggle_row(
+            rx,
+            354.0,
+            rw,
+            if en {
+                "Auto-hide over fullscreen target apps"
+            } else {
+                "指定应用全屏时自动隐藏桌宠"
+            },
+            None,
+            settings.hide_in_fullscreen,
+            SettingsAction::ToggleHideFullscreen,
+        );
+        self.draw_divider(rx + 16.0, 398.0, rw - 32.0);
         let targets = if settings.fullscreen_targets.is_empty() {
             if en {
-                "No fullscreen target apps configured".to_string()
+                "No target apps configured yet.".to_string()
             } else {
-                "暂未添加指定全屏隐藏应用".to_string()
+                "暂未添加指定全屏隐藏应用。".to_string()
             }
         } else {
             settings
@@ -1378,136 +1924,531 @@ impl SettingsWindow {
                 .collect::<Vec<_>>()
                 .join(", ")
         };
-        let _ = SetWindowTextW(self.targets_label, PCWSTR(to_wide(&targets).as_ptr()));
-
-        SendMessageW(
-            self.paused_chk,
-            BM_SETCHECK,
-            WPARAM(usize::from(settings.paused)),
-            LPARAM(0),
+        self.draw_text(
+            &targets,
+            rx + 18.0,
+            408.0,
+            rw - 36.0,
+            36.0,
+            12.0,
+            0,
+            0,
+            c_hex(0x4B5563, 1.0),
         );
-        SendMessageW(
-            self.privacy_chk,
-            BM_SETCHECK,
-            WPARAM(usize::from(settings.privacy_mode)),
-            LPARAM(0),
+        self.draw_button(
+            rx + 18.0,
+            456.0,
+            154.0,
+            28.0,
+            if en {
+                "Add App (.exe)…"
+            } else {
+                "添加全屏应用 (.exe)..."
+            },
+            false,
+            SettingsAction::AddTargetApp,
         );
-        SendMessageW(
-            self.show_pet_chk,
-            BM_SETCHECK,
-            WPARAM(usize::from(settings.show_pet)),
-            LPARAM(0),
-        );
-        SendMessageW(
-            self.click_through_chk,
-            BM_SETCHECK,
-            WPARAM(usize::from(settings.click_through)),
-            LPARAM(0),
+        self.draw_button(
+            rx + 182.0,
+            456.0,
+            96.0,
+            28.0,
+            if en { "Clear List" } else { "清空列表" },
+            false,
+            SettingsAction::ClearTargetApps,
         );
     }
 
-    pub unsafe fn paint_background(&self, hdc: windows::Win32::Graphics::Gdi::HDC) {
-        let mut rc = RECT::default();
-        if GetClientRect(self.hwnd, &mut rc).is_ok() {
-            let s = self.dpi_scale;
-            let px = |v: f64| (v * s).round() as i32;
-            let _ = FillRect(hdc, &rc, self.bg_brush);
-            let sb_w = px(SIDEBAR_W);
-            let sb = RECT {
-                left: 0,
-                top: 0,
-                right: sb_w,
-                bottom: rc.bottom,
-            };
-            let _ = FillRect(hdc, &sb, self.sidebar_brush);
+    unsafe fn draw_tab_about(&mut self, settings: &Settings) {
+        let en = settings.use_english();
+        let rx = SIDEBAR_W + 26.0;
+        let rw = WIN_W - SIDEBAR_W - 52.0;
 
-            // Crisp sidebar divider line
-            let div_pen = CreatePen(PS_SOLID, 1, COLORREF(0x00E2E0DA));
-            let old_pen = SelectObject(hdc, div_pen);
-            let _ = MoveToEx(hdc, sb_w, 0, None);
-            let _ = LineTo(hdc, sb_w, rc.bottom);
+        self.draw_page_header(
+            rx,
+            if en {
+                "Preferences & About"
+            } else {
+                "偏好与关于"
+            },
+            if en {
+                "Startup preferences, display language, and open-source project details."
+            } else {
+                "开机启动、界面语言与开源许可及素材来源说明。"
+            },
+        );
 
-            // Sunny sky-gold OpenClack brand icon in sidebar header
-            if let Some(ico) = self.win_icon {
-                let _ = windows::Win32::UI::WindowsAndMessaging::DrawIconEx(
-                    hdc,
-                    px(16.0),
-                    px(22.0),
-                    ico,
-                    px(34.0),
-                    px(34.0),
-                    0,
-                    None,
-                    windows::Win32::UI::WindowsAndMessaging::DI_NORMAL,
-                );
-            }
+        self.draw_card(rx, 80.0, rw, 108.0);
+        self.draw_toggle_row(
+            rx,
+            86.0,
+            rw,
+            if en {
+                "Launch at Windows Startup"
+            } else {
+                "开机自动启动"
+            },
+            Some(if en {
+                "Registers under HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run."
+            } else {
+                "仅写入当前用户启动项，无需管理员权限。"
+            }),
+            settings.launch_at_login,
+            SettingsAction::ToggleLaunchAtLogin,
+        );
+        self.draw_divider(rx + 16.0, 136.0, rw - 32.0);
+        self.draw_text(
+            if en { "Language" } else { "界面语言" },
+            rx + 18.0,
+            146.0,
+            120.0,
+            28.0,
+            13.0,
+            1,
+            0,
+            c_hex(0x111827, 1.0),
+        );
+        let langs = [
+            ("auto", if en { "System" } else { "跟随系统" }),
+            ("zh", "简体中文"),
+            ("en", "English"),
+        ];
+        for (i, (code, label)) in langs.iter().enumerate() {
+            let active = settings.language == *code;
+            self.draw_chip(
+                rx + rw - 270.0 + i as f64 * 86.0,
+                146.0,
+                80.0,
+                28.0,
+                label,
+                active,
+                SettingsAction::SetLanguage((*code).to_string()),
+            );
+        }
 
-            // Rounded white cards grouping each tab's controls (matching macOS card hierarchy!)
-            let card_brush = CreateSolidBrush(COLORREF(0x00FFFFFF));
-            let old_brush = SelectObject(hdc, card_brush);
-            let rx = SIDEBAR_W + 14.0;
-            let rw = WIN_W - SIDEBAR_W - 36.0;
-            let cards: &[(f64, f64)] = match self.active_tab {
-                0 => &[(46.0, 140.0), (190.0, 114.0), (308.0, 246.0)],
-                1 => &[(48.0, 180.0), (234.0, 270.0)],
-                2 => &[(50.0, 214.0), (272.0, 50.0)],
-                _ => &[(50.0, 82.0), (144.0, 192.0)],
-            };
-            for &(cy, ch) in cards {
-                let _ = RoundRect(
-                    hdc,
-                    px(rx),
-                    px(cy),
-                    px(rx + rw),
-                    px(cy + ch),
-                    px(14.0),
-                    px(14.0),
-                );
-            }
-            let _ = SelectObject(hdc, old_brush);
-            let _ = SelectObject(hdc, old_pen);
-            let _ = DeleteObject(card_brush);
-            let _ = DeleteObject(div_pen);
+        // About card
+        self.draw_card(rx, 204.0, rw, 214.0);
+        self.draw_text(
+            &format!(
+                "OpenClack v{} · Windows 10/11 Native (x64)",
+                env!("CARGO_PKG_VERSION")
+            ),
+            rx + 18.0,
+            222.0,
+            rw - 36.0,
+            24.0,
+            14.5,
+            2,
+            0,
+            c_hex(0x111827, 1.0),
+        );
+        self.draw_text(
+            if en {
+                "100% Native Rust (Win32 + Direct2D + DirectWrite + WinMM + Raw Input). Zero Electron, zero WebView, strictly read-only in-memory input sync."
+            } else {
+                "100% 纯 Rust 原生打造（Win32 + Direct2D + DirectWrite + WinMM + Raw Input），零 Electron / 零 WebView，所有键鼠状态仅在内存中驱动动画，不落盘不上传。"
+            },
+            rx + 18.0,
+            254.0,
+            rw - 36.0,
+            42.0,
+            12.0,
+            0,
+            0,
+            c_hex(0x4B5563, 1.0),
+        );
+        self.draw_text(
+            if en {
+                "Third-party companion spritesheets are fetched on demand from codex-pets.net (copyright remains with their respective creators)."
+            } else {
+                "第三方素材声明：预设与在线伙伴图集按需从 codex-pets.net 加载，版权归各原作者所有，本软件不内置分发。"
+            },
+            rx + 18.0,
+            302.0,
+            rw - 36.0,
+            48.0,
+            11.5,
+            0,
+            0,
+            c_hex(0x6B7280, 1.0),
+        );
+        self.draw_button(
+            rx + 18.0,
+            366.0,
+            148.0,
+            28.0,
+            if en {
+                "Copy Diagnostics"
+            } else {
+                "复制诊断信息"
+            },
+            false,
+            SettingsAction::CopyDiagnostics,
+        );
+        self.draw_button(
+            rx + 178.0,
+            366.0,
+            168.0,
+            28.0,
+            if en {
+                "GitHub Repository ↗"
+            } else {
+                "GitHub 开源仓库 ↗"
+            },
+            true,
+            SettingsAction::OpenRepo,
+        );
+    }
+
+    unsafe fn draw_page_header(&mut self, rx: f64, title: &str, subtitle: &str) {
+        self.draw_text(
+            title,
+            rx,
+            20.0,
+            420.0,
+            28.0,
+            20.0,
+            2,
+            0,
+            c_hex(0x111827, 1.0),
+        );
+        self.draw_text(
+            subtitle,
+            rx,
+            50.0,
+            580.0,
+            20.0,
+            12.0,
+            0,
+            0,
+            c_hex(0x6B7280, 1.0),
+        );
+    }
+
+    unsafe fn draw_card(&self, x: f64, y: f64, w: f64, h: f64) {
+        // Subtle 1px drop shadow + crisp white rounded card with hairline border
+        self.fill_round_rect(
+            d2d_rect(x, y + 1.5, w, h),
+            12.0,
+            Some(c_hex(0x000000, 0.03)),
+            None,
+        );
+        self.fill_round_rect(
+            d2d_rect(x, y, w, h),
+            12.0,
+            Some(c_hex(0xFFFFFF, 1.0)),
+            Some((c_hex(0xE2E5EC, 1.0), 1.0)),
+        );
+    }
+
+    unsafe fn draw_divider(&self, x: f64, y: f64, w: f64) {
+        if let Ok(b) = self.rt.CreateSolidColorBrush(&c_hex(0xEFF1F5, 1.0), None) {
+            self.rt.DrawLine(pt(x, y), pt(x + w, y), &b, 1.0, None);
         }
     }
 
-    /// Capture an offscreen PNG screenshot of this live Win32 Settings window (for CI visual QA).
-    pub unsafe fn capture_png(&self, path: &std::path::Path) -> Result<(), String> {
-        let mut rc = RECT::default();
-        windows::Win32::UI::WindowsAndMessaging::GetWindowRect(self.hwnd, &mut rc)
-            .map_err(|e| format!("GetWindowRect: {e}"))?;
-        let w = (rc.right - rc.left).max(1);
-        let h = (rc.bottom - rc.top).max(1);
-        let surf = crate::win::render::LayeredSurface::new(w, h)?;
-        let _ = windows::Win32::Storage::Xps::PrintWindow(
-            self.hwnd,
-            surf.hdc,
-            windows::Win32::Storage::Xps::PRINT_WINDOW_FLAGS(2), // PW_RENDERFULLCONTENT
-        );
-        surf.save_png(path, Some(crate::model::Rgb::from_hex(0xF5F4F0)))
-    }
-
-    pub unsafe fn handle_ctlcolor(&self, hdc: windows::Win32::Graphics::Gdi::HDC) -> LRESULT {
-        SetBkMode(hdc, TRANSPARENT);
-        SetTextColor(hdc, COLORREF(0x00242424));
-        LRESULT(GetStockObject(windows::Win32::Graphics::Gdi::WHITE_BRUSH).0 as isize)
-    }
-
-    pub unsafe fn checkbox_checked(hwnd: HWND) -> bool {
-        SendMessageW(hwnd, BM_GETCHECK, WPARAM(0), LPARAM(0)).0 != 0
-    }
-
-    pub unsafe fn combo_index(hwnd: HWND) -> Option<usize> {
-        let idx = SendMessageW(hwnd, CB_GETCURSEL, WPARAM(0), LPARAM(0)).0;
-        if idx >= 0 {
-            Some(idx as usize)
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn draw_toggle_row(
+        &mut self,
+        rx: f64,
+        y: f64,
+        rw: f64,
+        title: &str,
+        caption: Option<&str>,
+        checked: bool,
+        action: SettingsAction,
+    ) {
+        if let Some(sub) = caption {
+            self.draw_text(
+                title,
+                rx + 18.0,
+                y + 4.0,
+                rw - 96.0,
+                18.0,
+                13.0,
+                1,
+                0,
+                c_hex(0x111827, 1.0),
+            );
+            self.draw_text(
+                sub,
+                rx + 18.0,
+                y + 22.0,
+                rw - 96.0,
+                16.0,
+                11.0,
+                0,
+                0,
+                c_hex(0x6B7280, 1.0),
+            );
+            self.draw_toggle(rx + rw - 62.0, y + 10.0, checked, action);
         } else {
-            None
+            self.draw_text(
+                title,
+                rx + 18.0,
+                y + 6.0,
+                rw - 96.0,
+                26.0,
+                13.0,
+                1,
+                0,
+                c_hex(0x111827, 1.0),
+            );
+            self.draw_toggle(rx + rw - 62.0, y + 8.0, checked, action);
         }
     }
 
-    pub unsafe fn slider_pos(hwnd: HWND) -> i32 {
-        SendMessageW(hwnd, TBM_GETPOS, WPARAM(0), LPARAM(0)).0 as i32
+    unsafe fn draw_toggle(&mut self, x: f64, y: f64, checked: bool, action: SettingsAction) {
+        let idx = self.hit_zones.len();
+        self.hit_zones.push(HitZone {
+            x: x - 2.0,
+            y: y - 2.0,
+            w: 44.0,
+            h: 26.0,
+            action,
+            slider: None,
+        });
+        let hov = self.hover_idx == Some(idx);
+        let track_col = if checked {
+            if hov {
+                0x1D4ED8
+            } else {
+                0x2563EB
+            }
+        } else if hov {
+            0xC4C9D4
+        } else {
+            0xD5D9E2
+        };
+        self.fill_round_rect(
+            d2d_rect(x, y, 40.0, 22.0),
+            11.0,
+            Some(c_hex(track_col, 1.0)),
+            None,
+        );
+        let knob_cx = if checked { x + 29.0 } else { x + 11.0 };
+        let knob_cy = y + 11.0;
+        if let Ok(b) = self.rt.CreateSolidColorBrush(&c_hex(0xFFFFFF, 1.0), None) {
+            let ell = D2D1_ELLIPSE {
+                point: pt(knob_cx, knob_cy),
+                radiusX: 8.5,
+                radiusY: 8.5,
+            };
+            self.rt.FillEllipse(&ell, &b);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn draw_chip(
+        &mut self,
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+        label: &str,
+        active: bool,
+        action: SettingsAction,
+    ) {
+        let idx = self.hit_zones.len();
+        self.hit_zones.push(HitZone {
+            x,
+            y,
+            w,
+            h,
+            action,
+            slider: None,
+        });
+        let hov = self.hover_idx == Some(idx);
+        let (fill, stroke, text) = if active {
+            (0xEBF3FF, Some((c_hex(0x2563EB, 0.85), 1.2)), 0x1D4ED8)
+        } else if hov {
+            (0xE6E9EF, Some((c_hex(0xCFD5E0, 1.0), 1.0)), 0x111827)
+        } else {
+            (0xF1F3F6, None, 0x374151)
+        };
+        self.fill_round_rect(d2d_rect(x, y, w, h), 8.0, Some(c_hex(fill, 1.0)), stroke);
+        self.draw_text(
+            label,
+            x + 2.0,
+            y,
+            w - 4.0,
+            h,
+            12.0,
+            if active { 1 } else { 0 },
+            1,
+            c_hex(text, 1.0),
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn draw_button(
+        &mut self,
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+        label: &str,
+        primary: bool,
+        action: SettingsAction,
+    ) {
+        let idx = self.hit_zones.len();
+        self.hit_zones.push(HitZone {
+            x,
+            y,
+            w,
+            h,
+            action,
+            slider: None,
+        });
+        let hov = self.hover_idx == Some(idx);
+        let (fill, stroke, text) = if primary {
+            (if hov { 0x1D4ED8 } else { 0x2563EB }, None, 0xFFFFFF)
+        } else if hov {
+            (0xE8EBF0, Some((c_hex(0xCBD0DC, 1.0), 1.0)), 0x111827)
+        } else {
+            (0xF3F4F6, Some((c_hex(0xDCE0E8, 1.0), 1.0)), 0x1F2937)
+        };
+        self.fill_round_rect(d2d_rect(x, y, w, h), 7.5, Some(c_hex(fill, 1.0)), stroke);
+        self.draw_text(label, x + 4.0, y, w - 8.0, h, 12.0, 1, 1, c_hex(text, 1.0));
+    }
+
+    unsafe fn draw_slider(&mut self, x: f64, y: f64, w: f64, norm: f64, kind: SliderKind) {
+        let norm = norm.clamp(0.0, 1.0);
+        self.hit_zones.push(HitZone {
+            x,
+            y: y - 8.0,
+            w,
+            h: 22.0,
+            action: slider_action(kind, norm),
+            slider: Some(kind),
+        });
+        let cy = y + 8.0;
+        // Inactive track
+        self.fill_round_rect(
+            d2d_rect(x, cy - 2.2, w, 4.4),
+            2.2,
+            Some(c_hex(0xDCE0E8, 1.0)),
+            None,
+        );
+        // Active blue fill
+        let fill_w = (w * norm).max(4.4);
+        self.fill_round_rect(
+            d2d_rect(x, cy - 2.2, fill_w, 4.4),
+            2.2,
+            Some(c_hex(0x2563EB, 1.0)),
+            None,
+        );
+        // Crisp circular white thumb with soft border
+        let tx = x + w * norm;
+        if let Ok(sh) = self.rt.CreateSolidColorBrush(&c_hex(0x000000, 0.10), None) {
+            let ell = D2D1_ELLIPSE {
+                point: pt(tx, cy + 1.0),
+                radiusX: 8.5,
+                radiusY: 8.5,
+            };
+            self.rt.FillEllipse(&ell, &sh);
+        }
+        if let Ok(wb) = self.rt.CreateSolidColorBrush(&c_hex(0xFFFFFF, 1.0), None) {
+            let ell = D2D1_ELLIPSE {
+                point: pt(tx, cy),
+                radiusX: 8.0,
+                radiusY: 8.0,
+            };
+            self.rt.FillEllipse(&ell, &wb);
+        }
+        if let Ok(bd) = self.rt.CreateSolidColorBrush(&c_hex(0xCBD0DC, 1.0), None) {
+            let ell = D2D1_ELLIPSE {
+                point: pt(tx, cy),
+                radiusX: 8.0,
+                radiusY: 8.0,
+            };
+            self.rt.DrawEllipse(&ell, &bd, 1.0, None);
+        }
+    }
+
+    unsafe fn fill_round_rect(
+        &self,
+        r: D2D_RECT_F,
+        rad: f64,
+        fill: Option<D2D1_COLOR_F>,
+        stroke: Option<(D2D1_COLOR_F, f64)>,
+    ) {
+        let rr = D2D1_ROUNDED_RECT {
+            rect: r,
+            radiusX: rad as f32,
+            radiusY: rad as f32,
+        };
+        if let Some(col) = fill {
+            if let Ok(b) = self.rt.CreateSolidColorBrush(&col, None) {
+                self.rt.FillRoundedRectangle(&rr, &b);
+            }
+        }
+        if let Some((col, w)) = stroke {
+            if let Ok(b) = self.rt.CreateSolidColorBrush(&col, None) {
+                self.rt.DrawRoundedRectangle(&rr, &b, w as f32, None);
+            }
+        }
+    }
+
+    /// weight_idx: 0 = Normal, 1 = SemiBold, 2 = Bold; align_idx: 0 = Left, 1 = Center, 2 = Right
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn draw_text(
+        &mut self,
+        text: &str,
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+        size: f64,
+        weight_idx: u8,
+        align_idx: u8,
+        col: D2D1_COLOR_F,
+    ) {
+        let key = ((size * 10.0).round() as u32, weight_idx, align_idx);
+        if !self.text_formats.contains_key(&key) {
+            let font_name = to_wide("Microsoft YaHei UI");
+            let locale = to_wide("zh-CN");
+            let weight = match weight_idx {
+                2 => DWRITE_FONT_WEIGHT_BOLD,
+                1 => DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                _ => DWRITE_FONT_WEIGHT_NORMAL,
+            };
+            if let Ok(fmt) = self.dwrite.CreateTextFormat(
+                PCWSTR(font_name.as_ptr()),
+                None,
+                weight,
+                DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                size as f32,
+                PCWSTR(locale.as_ptr()),
+            ) {
+                let align = match align_idx {
+                    1 => DWRITE_TEXT_ALIGNMENT_CENTER,
+                    2 => DWRITE_TEXT_ALIGNMENT_TRAILING,
+                    _ => DWRITE_TEXT_ALIGNMENT_LEADING,
+                };
+                let _ = fmt.SetTextAlignment(align);
+                let _ = fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                let _ = fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+                self.text_formats.insert(key, fmt);
+            }
+        }
+        let Some(fmt) = self.text_formats.get(&key) else {
+            return;
+        };
+        let Ok(brush) = self.rt.CreateSolidColorBrush(&col, None) else {
+            return;
+        };
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        let rect = d2d_rect(x, y, w, h);
+        self.rt.DrawText(
+            &wide,
+            fmt,
+            &rect,
+            &brush,
+            windows::Win32::Graphics::Direct2D::D2D1_DRAW_TEXT_OPTIONS_NONE,
+            DWRITE_MEASURING_MODE_NATURAL,
+        );
     }
 
     pub unsafe fn destroy(&mut self) {
@@ -1521,18 +2462,57 @@ impl SettingsWindow {
 impl Drop for SettingsWindow {
     fn drop(&mut self) {
         unsafe {
-            let _ = DeleteObject(self.font_body);
-            let _ = DeleteObject(self.font_bold);
-            let _ = DeleteObject(self.font_title);
-            let _ = DeleteObject(self.font_sub);
-            let _ = DeleteObject(self.bg_brush);
-            let _ = DeleteObject(self.sidebar_brush);
+            let _ = DeleteObject(self.font_ctrl);
+            let _ = DeleteObject(self.white_brush);
             if let Some(ico) = self.win_icon.take() {
-                let _ = windows::Win32::UI::WindowsAndMessaging::DestroyIcon(ico);
+                let _ = DestroyIcon(ico);
             }
-            let _ = GetStockObject(DEFAULT_GUI_FONT);
         }
     }
+}
+
+fn slider_action(kind: SliderKind, norm: f64) -> SettingsAction {
+    let n = norm.clamp(0.0, 1.0);
+    match kind {
+        SliderKind::Scale => SettingsAction::SetScale(MIN_SCALE + n * (MAX_SCALE - MIN_SCALE)),
+        SliderKind::KbVolume => SettingsAction::SetKbVolume((n * 100.0).round() as u8),
+        SliderKind::MouseVolume => SettingsAction::SetMouseVolume((n * 100.0).round() as u8),
+    }
+}
+
+unsafe fn load_d2d_bitmap_from_bytes(
+    rt: &ID2D1DCRenderTarget,
+    bytes: &[u8],
+) -> Option<ID2D1Bitmap> {
+    let img = image::load_from_memory(bytes).ok()?;
+    let rgba = img.to_rgba8();
+    let (w, h) = rgba.dimensions();
+    let mut bgra = vec![0u8; (w * h * 4) as usize];
+    for (src, dst) in rgba.as_raw().chunks_exact(4).zip(bgra.chunks_exact_mut(4)) {
+        let a = src[3] as f32 / 255.0;
+        dst[0] = (src[2] as f32 * a).round() as u8;
+        dst[1] = (src[1] as f32 * a).round() as u8;
+        dst[2] = (src[0] as f32 * a).round() as u8;
+        dst[3] = src[3];
+    }
+    let props = D2D1_BITMAP_PROPERTIES {
+        pixelFormat: D2D1_PIXEL_FORMAT {
+            format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+        },
+        dpiX: 96.0,
+        dpiY: 96.0,
+    };
+    rt.CreateBitmap(
+        D2D_SIZE_U {
+            width: w,
+            height: h,
+        },
+        Some(bgra.as_ptr() as *const core::ffi::c_void),
+        w * 4,
+        &props,
+    )
+    .ok()
 }
 
 /// Native Win32 file picker (`GetOpenFileNameW`) for importing pets or choosing fullscreen `.exe` apps.
@@ -1540,7 +2520,7 @@ pub unsafe fn pick_file(
     owner: HWND,
     title: &str,
     filter_pairs: &[(&str, &str)],
-) -> Option<std::path::PathBuf> {
+) -> Option<PathBuf> {
     let mut filter_w: Vec<u16> = Vec::new();
     for (desc, pat) in filter_pairs {
         filter_w.extend(desc.encode_utf16());
@@ -1567,9 +2547,7 @@ pub unsafe fn pick_file(
             .iter()
             .position(|&c| c == 0)
             .unwrap_or(file_buf.len());
-        Some(std::path::PathBuf::from(String::from_utf16_lossy(
-            &file_buf[..nul],
-        )))
+        Some(PathBuf::from(String::from_utf16_lossy(&file_buf[..nul])))
     } else {
         None
     }

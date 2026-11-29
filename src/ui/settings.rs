@@ -1091,7 +1091,7 @@ unsafe fn build_companion_pane(
             "换班音效"
         },
         Some(if en {
-            "Cute CC0 meow for cats; auto-falls back to chimes for non-cat companions."
+            "Cute kitten meow for cats; auto-falls back to chimes for non-cat companions."
         } else {
             "猫咪伙伴默认播放呆萌喵叫，导入非猫角色时自动切换为风铃提示音。"
         }),
@@ -2113,9 +2113,9 @@ unsafe fn build_preferences_pane(
         mtm,
         &card_about,
         if en {
-            "Third-party assets: companion sprites are fetched on demand from codex-pets.net (copyright remains with their respective creators); cat handover audio uses CC0 recordings from Freesound."
+            "Third-party assets: companion sprites are fetched on demand from codex-pets.net (copyright remains with their respective creators)."
         } else {
-            "第三方素材声明：预设及在线伙伴图集按需从 codex-pets.net 加载，版权归各原作者所有，本软件不内置分发；猫咪换班音频来自 Freesound CC0 公共领域素材。"
+            "第三方素材声明：预设及在线伙伴图集按需从 codex-pets.net 加载，版权归各原作者所有，本软件不内置分发。"
         },
         NSRect::new(NSPoint::new(16.0, 82.0), NSSize::new(card_w - 32.0, 42.0)),
         11.0,

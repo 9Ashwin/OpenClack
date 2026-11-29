@@ -1138,7 +1138,8 @@ impl WinRenderer {
                             sprite.pick_cell(8, f).or_else(|| sprite.pick_cell(4, f))
                         }
                         SpriteClipKind::Typing => {
-                            let f = ((anim.sprite_clip_time * TYPING_CLIP_FPS) as usize).min(5);
+                            let sub = ((anim.sprite_clip_time * TYPING_CLIP_FPS) as usize).min(1);
+                            let f = (anim.typing_beat * 2 + sub) % 6;
                             sprite.pick_cell(6, f).or_else(|| sprite.pick_cell(3, f))
                         }
                         SpriteClipKind::Idle => {
