@@ -54,9 +54,13 @@
 - **macOS**：采用 `NSVisualEffectView` 原生苹果毛玻璃侧边栏与卡片式 4 页布局；**Windows**：采用原生 Direct2D + DirectWrite Fluent 卡片界面与 Windows 11 圆角标题栏，内置伙伴实时预览、丝滑胶囊开关与滑块。
 - 支持**在桌宠上直接右键**或点击菜单栏 / 右下角系统托盘图标快速切换伙伴、暂停同步、开启隐私模式、完全穿透或重置位置。
 
-| 伙伴与外观（实时预览 + 一键切换） | 键鼠与音效（款式配色 + 机械轴体音效） |
+| macOS 原生毛玻璃设置（伙伴与外观） | Windows 原生 Direct2D Fluent 设置（伙伴与外观） |
 | :---: | :---: |
-| <img src="./docs/images/settings-companion.png" alt="伙伴与外观设置" width="100%" /> | <img src="./docs/images/settings-input.png" alt="键鼠与音效设置" width="100%" /> |
+| <img src="./docs/images/settings-companion.png" alt="macOS 伙伴与外观设置" width="100%" /> | <img src="./docs/images/win-settings-companion.png" alt="Windows Direct2D Fluent 伙伴与外观设置" width="100%" /> |
+
+| macOS 键鼠与音效设置 | Windows 键鼠与音效设置 |
+| :---: | :---: |
+| <img src="./docs/images/settings-input.png" alt="macOS 键鼠与音效设置" width="100%" /> | <img src="./docs/images/win-settings-input.png" alt="Windows Direct2D Fluent 键鼠与音效设置" width="100%" /> |
 
 ### 4. 呆萌猫咪换班音效 & 本地零延迟机械音效
 - **键盘与鼠标音效**：纯 Rust 合成多款机械轴体（MX Clear 段落轴、红轴、青轴、静电容）与鼠标微动（清脆、静音、机械），并支持放入自定义 `.wav` 音效包。

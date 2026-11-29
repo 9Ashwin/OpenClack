@@ -55,9 +55,13 @@
 - **Windows**: Native Win32 4-tab Settings window with Windows 11 rounded corners, Direct2D rendering, `Ctrl+V` import, and Per-Monitor DPI V2 scaling.
 - **Right-click directly on the desktop pet** (or click the menu bar / system tray icon) to switch companions, pause sync, toggle privacy/click-through, or recenter.
 
-| Companion & Look | Input & Sound |
+| macOS Native Frosted-Glass Settings | Windows Native Direct2D Fluent Settings |
 | :---: | :---: |
-| <img src="./docs/images/settings-companion.png" alt="Companion settings" width="100%" /> | <img src="./docs/images/settings-input.png" alt="Input and sound settings" width="100%" /> |
+| <img src="./docs/images/settings-companion.png" alt="macOS Companion settings" width="100%" /> | <img src="./docs/images/win-settings-companion.png" alt="Windows Direct2D Fluent Companion settings" width="100%" /> |
+
+| macOS Input & Sound | Windows Input & Sound |
+| :---: | :---: |
+| <img src="./docs/images/settings-input.png" alt="macOS Input and sound settings" width="100%" /> | <img src="./docs/images/win-settings-input.png" alt="Windows Direct2D Fluent Input and sound settings" width="100%" /> |
 
 ### 4. Cute Cat Handover Audio & Tactile Mechanical Acoustics
 - **Keyboard & Mouse Acoustics**: Pure-Rust synthesized mechanical switches (**MX Clear, Linear Red, Clicky Blue, Topre Thock**) and mouse microswitches, plus custom `.wav` packs.
